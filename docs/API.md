@@ -1,0 +1,456 @@
+# 平台 API
+
+基础地址：`http://127.0.0.1:8100`。交互式 OpenAPI 文档：`/docs`。
+
+除健康检查外，业务响应统一包含 `status / data / company / evidence / errors / limitations / trace_id`。状态含义：
+
+- `available`：请求的数据可用，不代表覆盖所有外部信息。
+- `partial`：部分分支可用或候选需要确认。
+- `missing`：没有真实数据，返回空结果和原因。
+- `error`：调用或校验失败，不使用替代数据冒充成功。
+
+## 系统
+
+### `GET /api/health`
+
+返回平台、EFDW、FinCUGE 和 MinerU 状态。MinerU 健康检查只读取索引元数据，不加载模型；实际检索由独立子进程完成。任一依赖不可用，整体为 `partial`，HTTP 仍为 200。
+
+## 企业
+
+### `GET /api/companies/resolve?q=宁德时代`
+
+- 六位代码：通过 EFDW 公司查询验证。
+- 企业名称：只使用 EFDW `POST /api/resolve` 的结果。
+- 子串/模糊候选返回 `partial`，前端必须人工确认。
+- 未命中返回 `missing`，不静默选择其他企业。
+
+### `GET /api/companies/{stock_code}/profile`
+
+返回 `CompanyProfile`、逐年 `FinancialMetrics` 和逐项 EvidenceItem。金额单位为元，比率保留原始 ratio；NULL 保留为 `null`，不等于 0。
+
+示例：
+
+```bash
+curl "http://127.0.0.1:8100/api/companies/300750/profile"
+```
+
+## 新闻
+
+### `POST /api/news/analyze`
+
+对一篇有来源新闻串行执行 FinCUGE 情绪、分类和主体抽取，并保存原文与全部模型输出。
+
+```json
+{
+  "stock_code": "300750",
+  "title": "真实新闻标题",
+  "text": "真实新闻正文",
+  "source": "真实发布机构",
+  "published_at": "2026-03-10T00:00:00+08:00",
+  "published_at_precision": "date",
+  "url": "https://www.catl.com/news/9654.html",
+  "event_type": "无"
+}
+```
+
+`published_at_precision=date` 表示来源只提供日期，午夜只用于时间字段存储，不表示真实发布时刻；已知具体时间时使用 `datetime`。`url` 必须是 HTTP/HTTPS 原始链接。相同企业、URL、标题和正文重复提交时更新同一条记录。
+
+### `POST /api/news/upload`
+
+`multipart/form-data` 上传字段：
+
+- `file`：UTF-8 编码的 `.txt`、`.md` 或 `.markdown`，不超过 200,000 字节、50,000 字符。
+- `stock_code / title / source / published_at / url`：同 JSON 接口。
+- `published_at_precision`：可选，`date` 或 `datetime`。
+- `event_type`：默认 `无`。
+
+FinCUGE 任一项推理失败时不保存未经完整分析的新闻记录。
+
+### `GET /api/news?stock_code=300750`
+
+查询已录入新闻与模型输出。`stock_code` 可省略。没有记录时返回 `status=missing` 和空数组，不生成新闻。
+
+## 文献
+
+### `POST /api/documents/search`
+
+```json
+{
+  "query": "金融科技对银行流动性创造的影响",
+  "top_k": 3
+}
+```
+
+使用 MinerU 当前 BGE 索引，返回 `doc_name / heading / excerpt / index / chunk_id / retrieval_score / recall_sources`。所有结果默认 `knowledge_scope=research_reference`，不是企业公告。`top_k` 范围 1–20；报告接口限制为 1–10。
+
+## 固定研究工作流
+
+### `POST /api/research/report`
+
+```json
+{
+  "query": "300750",
+  "top_k": 3,
+  "document_query": null
+}
+```
+
+固定顺序：
+
+```text
+resolve_company
+→ get_financial_metrics
+→ search_company_news
+→ analyze_financial_news
+→ retrieve_research_documents
+→ validate_evidence
+→ generate_research_report
+→ validate_report_citations
+```
+
+新闻分析复用录入时保存的 FinCUGE 真实结果，避免每次报告重复推理。`document_query` 为空时检索财务分析研究方法。报告模式固定为 `evidence_template`，没有外部 LLM 开关或自主工具循环。
+
+## 错误示例
+
+上游不可用时，企业查询返回 HTTP 503：
+
+```json
+{
+  "status": "error",
+  "data": null,
+  "errors": [
+    {"source": "EFDW", "code": "unavailable", "message": "EFDW 查询失败：ConnectError"}
+  ],
+  "trace_id": "..."
+}
+```
+
+企业不存在返回 HTTP 404；输入校验失败由 FastAPI 返回 HTTP 422。报告内部单一新闻/文献分支失败时尽量保留其他真实证据，并在 `errors` 和 `limitations` 中披露。
+
+
+## 第三阶段增量来源字段
+
+`NewsArticle` 已增加 `source_name / source_type / publisher / collected_at / original_url / access_basis / content_rights / source_independence / verification_status / verification_notes / source_group_id / duplicate_of / event_id / content_scope / collection_method` 等字段。旧 `source` 和 `url` 保留为兼容字段。
+
+`access_basis` 只说明材料取得方式，`content_rights` 才控制平台能否保存、分析和展示正文。`unknown` 或 `metadata_only` 不进入新的 FinCUGE 分析；迁移得到的权限未知正文只保留用于审计，API 新闻视图会遮蔽正文，但保留原始链接和历史模型结果。
+
+
+## 材料、来源组与事件关联（第三阶段阶段 2）
+
+### `GET /api/materials?stock_code=300750`
+
+返回带来源元数据、权限、内容哈希、重复关系和事件归属的材料视图。权限受限正文仍按服务层规则遮蔽。
+
+### `PUT /api/materials/{news_id}/source-group`
+
+人工确认来源组，请求包含 `source_group_id / origin_publisher / source_independence / syndication_of / verification_notes`。`source_independence=unknown` 不能用于人工确认；同组首发机构或首发材料冲突时返回 HTTP 409。相同正文不会自动调用或替代这一核查步骤。
+
+### `GET /api/events/candidates?stock_code=300750`
+
+返回标题相似候选及冲突原因。候选只表示可能相关，不设置材料的正式 `event_id`。
+
+### `POST /api/events/candidate`
+
+### `POST /api/events/confirm`
+
+两者均接收：
+
+```json
+{
+  "news_ids": ["material-id-1", "material-id-2"],
+  "verification_notes": "人工核查依据"
+}
+```
+
+候选簇和 `needs_review` 不参与正式重复率统计。确认前检查公告编号、案号、报告期、修订标记和数字单位冲突；同一材料不能进入两个已确认事件。重复确认同一集合保持同一 event_id。事件确认仅表示关联已核查，不表示事实已独立证实。
+
+### `GET /api/events?stock_code=300750&status=confirmed`
+
+按企业或状态查询事件簇，返回全部材料 ID、首次发布时间、最后更新时间和核查说明。
+
+
+## 来源覆盖统计（第三阶段阶段 3）
+
+### `GET /api/source-coverage/{stock_code}`
+
+返回来源类型、独立来源组、时间范围、事件重复率、FinCUGE 原始情绪计数、证据完整率及无效材料。
+
+正式事件重复率为 `1 - 已确认的不同事件数 / 有效材料数`：已确认同事件材料只计一个事件，未确认归属的有效材料各自计数，候选事件不参与，无效材料不进入分母并单独列出。
+
+独立事件少于 5 个时 `sample_status=insufficient`，HHI 和最大来源组占比返回 `null`。来源组未知时单独计数，不当作已确认独立来源。所有指标只用于诊断已录入材料，不是企业客观性评分，也不证明相关事实已经独立验证。
+
+
+## 六部分研究视图（第三阶段阶段 4）
+
+`POST /api/research/report` 的 ResearchReport 新增 `analysis_sections` 和 `source_coverage`，旧 `sections` 继续保留为兼容与证据附录。
+
+`analysis_sections` 固定包含：财务表现、积极因素（来源表述）、风险与负面信息、行业与竞争环境、关键事件时间线、信息缺口与研究结论。积极或消极文本标签不直接构成经营事实；行业章节只接受 `industry_source`；覆盖统计使用 `coverage:{company_id}` 派生证据并参与同一引用校验。
+
+
+## 统一多源输入与文件安全（第三阶段阶段 5A）
+
+### `POST /api/materials/analyze`
+
+使用 `MaterialInput`，默认 `content_rights=unknown`。必须明确提供 `full_text` 或 `excerpt_only` 才能执行正文分析；来源组声明需要明确独立性和 `verification_notes`，原文/交叉核查状态也需要核查说明。JSON 入口校验失败按 FastAPI 标准返回 422。
+
+### `POST /api/materials/upload`
+
+除原有文本字段外，支持 `source_type / publisher / original_url / access_basis / content_rights / source_independence / verification_status / verification_notes / source_group_id / origin_publisher / syndication_of / document_type / document_id / case_number / reporting_period`。
+
+安全规则：仅 TXT/Markdown、200,000 字节和 50,000 字符上限、UTF-8；服务器 UUID 隔离目录与文件名、独占创建、路径边界检查、解析后清理。路径穿越文件名不会成为写入路径。解析、元数据或模型失败均不创建正式材料记录。旧 `/api/news/upload` 也使用同一安全实现。
+
+
+## 证据完整率与分层审计（第四阶段前置修正）
+
+`SourceCoverage.evidence_coverage` 新增核心元数据与文本完整率、original_checked、全文/片段范围、分析权限、来源组、独立性和核查说明覆盖。`live_url_access_rate` 只有真实带时间戳探测才可填写，否则为 `null/not_measured`；`fact_independence_status` 固定为 `not_assessed`，不把字段覆盖解释成事实独立性。
+
+ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evidence_id、底层记录/片段数、正式章节与兼容章节引用次数、重复引用和未引用附件数量。未直接进入正文的 EFDW 面板项仍是审计附件，不属于引用错误。
+
+官方 PDF 的实际来源类型已修正为 `company_official`，`document_type=annual_report`、来源组、事件和模型历史保持不变。
+
+
+## Research Intelligence Agent（第四阶段已验收）
+
+### `POST /api/research/ask`
+
+请求字段：`question`、可选 `company_query`、可选 `period_start/period_end`、可选 `source_types` 和 `top_k`。没有 `use_llm`、模型名称或任意工具参数。
+
+响应使用 ResearchResponse，包含统一 `status / data / company / evidence / errors / limitations / trace_id`，并增加 `claims / tool_trace / source_coverage`。
+
+`data.direct_answer` 为确定性回答；`facts / source_statements / inferences / conflicts / unknowns` 分区返回 AtomicClaim。unsupported 结论不会进入事实区，未知 evidence_id 不会进入证据集。状态覆盖 `available / partial / missing / needs_input / error`。
+
+固定节点为 parse_question → resolve_company → collect_efdw → collect_materials → retrieve_documents → build_claims → validate_claims → render_answer。MinerU 最多一次补充检索，FinCUGE 只复用已保存结果，EFDW 保持只读。
+
+
+## FinSight 通用新闻采集（独立数据库）
+
+以下路由使用 `data/finsight.db`，与上述旧企业材料 `data/platform.db` 分离。响应直接使用 FinSight Schema，不套用旧 ResponseEnvelope。来源只能来自后端固定配置，API 不接受任意 feed URL。
+
+### `GET /api/finsight/sources`
+
+返回国家统计局数据发布、数据解读和中国新闻网财经新闻三个 feed，以及发布机构、访问依据、内容权限和原文主机白名单。
+
+### `POST /api/finsight/collections/{feed_id}`
+
+手工触发一次 RSS 采集，不启动定时任务。返回 `CollectionRun`：HTTP 状态、feed 大小、返回/接受/新增/更新/未变/跳过条数、错误与限制。状态为 `available / partial / error`；失败不会创建虚构新闻。
+
+### `GET /api/finsight/collections?limit=20`
+
+按时间倒序查询真实采集批次及错误历史。
+
+### `GET /api/finsight/scheduler/status`
+
+返回调度配置是否启用、实际 `storage_backend=sqlite/postgres`、调度器是否运行、批次锁、间隔、固定 feed、下次运行时间、最近批次状态、错误、耗时和累计执行次数。`enabled` 与 `running` 分开；`run_count` 是已开始次数，不是成功次数。
+
+### `POST /api/finsight/scheduler/run`
+
+同步执行全部启用 feed 的手动采集，即使定时调度关闭也可使用。返回 `SchedulerRunResult` 及每个真实 `CollectionRun`。已有批次运行时返回 409，不重复执行。
+
+### `POST /api/finsight/scheduler/start` 与 `POST /api/finsight/scheduler/stop`
+
+启动或停止后台定时采集。只有进程以 `FIP_FINSIGHT_SCHEDULE_ENABLED=true` 启动时才允许 start，否则返回 403；重复启动不重复注册 job，重复停止安全。间隔由 `FIP_FINSIGHT_COLLECT_INTERVAL_MINUTES` 设置，默认 60，范围 5–1440 分钟。首次任务在一个完整间隔后运行。
+
+调度仅顺序调用固定 RSS Adapter，不自动执行 FinCUGE、索引迁移、主题构建或事件确认。新记录产生后必须显式更新检索和主题，否则检索按契约显示过期。调度状态默认保存在 SQLite `scheduler_state`，设置 `FIP_FINSIGHT_SCHEDULER_STORE=postgres` 后改用 PostgreSQL Repository；该变量不改变新闻等其他业务的默认 SQLite 存储，也不启用双写；简报后端由 `FIP_FINSIGHT_BRIEFING_STORE` 独立配置。PostgreSQL 调度或简报后端下，业务迁移自动跳过对应运行表，并检测忘记配置时的状态分叉。真实验收见 `docs/FinSight-RSS定时调度第十一阶段.md`、`docs/FinSight-PostgreSQL调度运行时第十三阶段.md` 和 `docs/FinSight-PostgreSQL简报运行时第二十四阶段.md`。
+
+### `GET /api/finsight/news`
+
+查询参数：
+
+- `q`：标题或 feed 内容的字面量搜索，最长 100 字符，不执行 SQL。
+- `source_id`：可选来源过滤。
+- `published_after / published_before`：必须带时区的 ISO 时间；不带时区返回 422。
+- `processing_status`：`collected` 或 `partial`。
+- `limit`：1–100，默认 20；`offset`：非负分页偏移。
+
+返回 `status / items / total / limit / offset / limitations`。`content_scope=excerpt` 表示 feed 摘要或必要片段，不代表全文；`published_at` 与 `collected_at` 不得混用。
+
+### `GET /api/finsight/news/{news_id}`
+
+返回一条真实新闻的来源、原始链接、发布时间、内容范围、内容哈希、采集时间和处理状态；不存在返回 404。
+
+### `GET /api/finsight/stats`
+
+返回新闻总数、feed 内容与发布时间覆盖、重复关联数、分来源数量和时间范围。内容覆盖不等于全文覆盖，样本范围不等于全网或市场热度。
+
+采集命令与真实 230 条验收见 `docs/FinSight-新闻采集第一阶段.md`。
+
+### `POST /api/finsight/analysis/run`
+
+对已有新闻执行真实 FinCUGE 串行分析，不接收任意模型地址或自由任务。请求体：
+
+```json
+{"feed_id": "chinanews_finance", "limit": 10}
+```
+
+也可用 `news_id` 指定一条新闻；`feed_id` 可省略，`limit` 为 1–20。已完成当前正文哈希的任务自动跳过。情绪、分类、主体分别保存原始响应、request_id、adapter/prompt 版本、decision、flags 和输入哈希；模型失败会保存错误并停止批次，恢复后只补缺失任务。
+
+### `GET /api/finsight/analysis/runs?limit=20`
+
+返回分析批次的选择范围、处理/完成/部分/待处理新闻数、成功/失败/跳过任务数和错误历史。
+
+### `GET /api/finsight/analysis/stats`
+
+返回当前正文版本下的完整/部分/未分析新闻数、各 feed 完整分析数、成功任务、历史失败请求、decision 与答案分布、截断数量。`evaluation_status` 来自独立人工评审库；单一 `macro_f1` 字段保持 null，避免混合多个任务，具体指标以 `/api/finsight/evaluation/metrics` 为准。未标注不是零分或验收达标。
+
+### `GET /api/finsight/news/{news_id}/analysis`
+
+返回当前正文版本的三项分析结果及历史数量。模型输出只描述 feed 输入，不构成企业事实、市场预测或投资建议；旧正文对应的历史输出不混入当前版本。
+
+真实 30 条、90 次任务验收见 `docs/FinSight-模型分析第二阶段.md`；前 230 条、690 次任务验收见 `docs/FinSight-全量模型分析第三阶段.md`；此前 253 条、759 次任务、幂等与哈希审计见 `docs/FinSight-新增新闻模型分析第十四阶段.md`；当前 289 条、867 次任务及 scheduled 自动采集刷新见 `docs/FinSight-Scheduled自动采集与刷新第二十三阶段.md`。
+
+## FinSight 人工评估
+
+### `GET /api/finsight/evaluation/queue`
+
+按 `feed_id / limit / offset` 获取真实文本、当前模型输出、独立人工标签和评审状态。只返回三项当前正文分析完整的新闻，另报告不完整、已评审、待复核和过期评审数量。模型预测不会自动复制到 human_labels。
+
+### `POST /api/finsight/evaluation/review`
+
+提交 `news_id / content_hash / status / reviewer / human_labels / review_notes / guidelines_version`。支持 `reviewed / needs_review / adjudicated`；评审时间由服务器生成，额外 model_outputs 字段被拒绝。已终审记录只能由新的终审修订覆盖，正文哈希不匹配或分析不完整返回 409，新闻不存在返回 404。每次修订均保留历史。
+
+### `GET /api/finsight/evaluation/metrics`
+
+根据当前正文和有效人工标签计算情绪/分类 Macro-F1、混淆矩阵、decision 分组、主体严格匹配、Wilson 区间、来源与长度切片，并返回 review_coverage。无有效标签时明确返回 `evaluation_status=unlabeled` 和 null，不生成准确率。
+
+### `GET /api/finsight/evaluation/history/{news_id}`
+
+返回该新闻全部人工评审修订，最新记录为当前评审；正文变化后的历史记录不参与当前指标。
+
+人工标签独立保存于 `data/evaluation.db`，不属于现有 FinSight PostgreSQL 业务迁移。标注口径、示例和真实零标签验收见 `docs/FinSight-人工评估闭环第十五阶段.md`。
+
+### `GET /api/finsight/retrieval/status`
+
+返回 FinSight 新闻索引的文档数、BGE 模型、向量维度、CPU 设备、manifest_hash 和 `available / stale / missing / error`。只有索引清单与当前新闻正文哈希完全一致时才为 `current=true`；旧索引不得静默服务。
+
+### `GET /api/finsight/retrieval/search`
+
+参数：`q`（必填，最长 1000 字符）、`top_k`（1–20）、可选 `feed_id / source_id / published_after / published_before`。时间过滤必须带时区。查询向量与分词使用 MinerU 独立 Python 子进程和现有 BGE，强制 CPU、离线和 `llm_called=false`；索引可选 FinSight 版本化文件或 PostgreSQL + pgvector，不读取或改写 MinerU 学术索引。
+
+返回真实 news_id、标题、原始链接、发布时间、feed 摘要和 `retrieval_method=hybrid_rrf`。`score` 是 RRF 排名分，不是概率；`semantic_score` 是 BGE 余弦相似度；`lexical_score` 是可解释词法命中；`recall_sources` 区分 `vector / lexical / vector+lexical`。语义相似和词法命中只表示候选相关，不证明同一事件、事实相同或因果关系。没有词法命中时明确提示仅为语义近邻。索引过期返回 409，索引缺失或子进程失败明确报错，不调用生成模型补答案。
+
+构建命令：`PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_build_index.py`。文件索引是默认兼容实现；另有已验证的 PostgreSQL + pgvector 后端，使用 `FIP_FINSIGHT_RETRIEVAL_BACKEND=pgvector` 和 `FIP_FINSIGHT_PG_DSN` 启用。向量迁移见 `scripts/finsight_migrate_postgres.py`、`docs/PostgreSQL本地启动.md` 和 `docs/FinSight-PostgreSQL检索第十阶段.md`。17 张 FinSight 业务表可用 `scripts/finsight_migrate_business_postgres.py` 复制并逐行核验。调度状态、简报、Agent 会话日志和主题可分别通过 `FIP_FINSIGHT_SCHEDULER_STORE=postgres`、`FIP_FINSIGHT_BRIEFING_STORE=postgres`、`FIP_FINSIGHT_AGENT_STORE=postgres`、`FIP_FINSIGHT_TOPIC_STORE=postgres` 切换运行时，迁移会跳过对应运行表并检测分叉；其他业务读写仍为 SQLite，旧 `platform.db` 不在该脚本范围内，详见 `docs/FinSight-PostgreSQL业务迁移第十二阶段.md`、`docs/FinSight-PostgreSQL简报运行时第二十四阶段.md`、`docs/FinSight-PostgreSQL-Agent运行时第二十五阶段.md` 和 `docs/FinSight-PostgreSQL主题运行时第二十六阶段.md`。
+
+## FinSight 候选事件与复核
+
+### `POST /api/finsight/events/candidates/detect`
+
+复用当前向量矩阵检查新闻对，不重新调用 BGE，不自动创建事件。返回新闻对数量、候选数、时间/重复排除、文档差异、截断数量和 manifest_hash。索引过期返回 409。
+
+### `GET /api/finsight/events/candidates`
+
+支持 `status=candidate/needs_review/confirmed/rejected`、`limit`（1–100）和 `offset`。返回两篇原始新闻、语义分、标题相似度、时间差、共享词、主体弱提示、冲突原因和证据。
+
+### `GET /api/finsight/events/candidates/{candidate_id}`
+
+返回单条候选及 `event_id`、reviewer、verification_notes 和 reviewed_at；不存在返回 404。
+
+### `GET /api/finsight/events/candidate-runs`
+
+返回真实检测批次及 `available/partial/error` 状态。
+
+### `POST /api/finsight/events/review`
+
+请求包含 candidate_id、confirm/reject、可选事件标题与类型、reviewer 和 10–3000 字符 verification_notes。首次确认需要至少 3 个字符的事件标题。reviewer 必须是实际人工标识，模型、FinCUGE、Agent、AI、auto 等名称返回 422；无效请求不得修改候选或创建事件。
+
+```json
+{
+  "candidate_id": "candidate:...",
+  "action": "confirm",
+  "event_title": "经复核的事件标题",
+  "event_type": "macro_statistics_release",
+  "reviewer": "development_review",
+  "verification_notes": "至少 10 个字符的原文核查依据"
+}
+```
+
+`action=reject` 不需要 event_title。首次 confirm 需要至少 3 个字符的标题；已有事件只追加成员并保留稳定 event_id，修改前保存历史版本。拒绝后不能再次确认，跨不同已确认事件返回 409。确认关联不代表事实已独立验证。
+
+### `GET /api/finsight/events/evaluation`
+
+返回已保存候选总数、人工确认/拒绝/待评审数、评审覆盖率和已评审候选接受率。有效评审少于 30 条时 candidate_precision 与 Wilson 区间为 null。候选接受率不等于事件聚类 Precision；事件聚类 Precision/Recall 需要独立完整真值集，当前均为 null。真实小样本验收见 `docs/FinSight-事件评估口径第十九阶段.md`。
+
+### `GET /api/finsight/events` 与 `GET /api/finsight/events/{event_id}`
+
+返回事件标题、类型、复核说明、首次/最近原始发布时间、平台创建/修改时间、成员时间线和 revision_count。早期复核见 `docs/FinSight-候选事件第五阶段.md`；当前 253 条、217 条候选及重复检测见 `docs/FinSight-最新事件候选第十七阶段.md`。
+
+## FinSight 受限 Agent
+
+### `POST /api/finsight/agent/chat`
+
+```json
+{"question": "国家统计局1—10月份工业企业利润有哪些相关事件？", "top_k": 3}
+```
+
+`question` 最长 2000 字符，`top_k` 为 1–10。每次最多 4 次工具调用、最长 30 秒。工具仅限 search_news、search_events、get_event_detail、get_news_detail、compare_news，不开放 SQL、任意 URL、EFDW 写操作或事件确认。
+
+返回：
+
+- `status`：available / partial / missing / needs_input / error。
+- `direct_answer`：确定性回答，不是外部 LLM 生成。
+- `claims`：fact / source_statement / unknown，含 evidence_ids 和允许的计算规则。
+- `evidence`：news_article 或 event_archive，含原文标题、来源、URL、时间和片段。
+- `unknowns`：缺失主体、材料或事件档案。
+- `tool_trace`：参数、状态、耗时、返回 ID 和错误。
+- `coverage`：时间范围、索引 manifest、词法命中和最高语义分。
+
+指定公司及其别名必须在原文直接出现；通用公司经营问题也要求公司名称直接命中。低分语义近邻和其它报告期新闻不得用来支持企业结论。未知 evidence_id、原文不含引用或规则不允许时，回答失败而不输出伪造事实。
+
+### `GET /api/finsight/agent/sessions`
+
+返回已完成会话，按创建时间倒序。
+
+### `GET /api/finsight/agent/sessions/{session_id}`
+
+回放完整问题、回答、证据、覆盖范围和限制；不存在或仍在运行返回 404。
+
+### `GET /api/finsight/agent/sessions/{session_id}/tools`
+
+返回该会话的全部工具日志，便于检查调用顺序与结果 ID。
+
+真实多工具验收见 `docs/FinSight-受限Agent第六阶段.md`。
+
+## FinSight 主题中心
+
+### `POST /api/finsight/topics/build`
+
+对当前新闻执行版本化字面别名匹配，不调用外部模型，不自动创建事件。返回处理新闻数、关联数、新增/已存在数量和错误。
+
+### `GET /api/finsight/topics`
+
+返回规范主题、别名、主题类型、当前新闻数和已复核关联事件数。`q` 可搜索规范名或别名，例如 `q=人工智能` 或 `q=国产GPU`。
+
+### `GET /api/finsight/topics/{topic_id}`
+
+返回主题详情、原始新闻链接、发布时间、命中别名、title/content 字段、偏移和上下文片段，以及已复核相关事件与按日趋势。主题关联不等于事件关联。
+
+### `GET /api/finsight/topics/{topic_id}/trend`
+
+按原始发布时间转换为 Asia/Shanghai 日期，按 news_id 去重统计。可选 `start_at/end_at`，必须带时区。趋势只描述当前采集样本，不代表市场热度、投资者关注度或经济景气程度。
+
+### `GET /api/finsight/topics/runs`
+
+返回主题构建批次、版本、关联数和错误历史。
+
+真实验收见 `docs/FinSight-主题中心第七阶段.md`。
+
+## FinSight 今日财经简报
+
+### `POST /api/finsight/briefings/generate`
+
+```json
+{"date": "2026-11-27", "top_k": 3}
+```
+
+`date` 可选，格式为 YYYY-MM-DD，默认使用 Asia/Shanghai 当前日期；`top_k` 为 1–10。按原始发布时间筛选，生成确定性五段简报：已复核事件、信息概况、政策相关原文、产业科技动态和待核查事项。
+
+返回 briefing_id、状态、五段 items、去重证据、feed 分布、摘要数量、事件/候选数量和发布时间范围。所有 section item 的 evidence_ids 均经后端存在性校验，不使用外部 LLM。feed 全部为摘要时状态为 `partial`，无材料时为 `missing`。
+
+### `GET /api/finsight/briefings`
+
+按生成时间倒序返回历史简报，重复生成相同 ID 不会创建重复记录。
+
+### `GET /api/finsight/briefings/{briefing_id}`
+
+返回指定简报的完整内容、覆盖统计、证据和限制；不存在返回 404。
+
+真实验收见 `docs/FinSight-今日简报第九阶段.md`。

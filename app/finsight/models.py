@@ -1,0 +1,665 @@
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class SourceConfig(BaseModel):
+    source_id: str = Field(pattern=r"^[a-z][a-z0-9_]{2,40}$")
+    feed_id: str = Field(pattern=r"^[a-z][a-z0-9_]{2,40}$")
+    name: str
+    publisher: str
+    source_type: str
+    feed_url: AnyHttpUrl
+    allowed_item_hosts: frozenset[str]
+    access_basis: Literal["official_public"] = "official_public"
+    content_rights: Literal["excerpt_only"] = "excerpt_only"
+    default_timezone: str = "Asia/Shanghai"
+    excerpt_chars: int = Field(default=4000, ge=200, le=10000)
+    max_items: int = Field(default=100, ge=1, le=200)
+    enabled: bool = True
+    provenance_notes: str
+
+
+class NewsItem(BaseModel):
+    news_id: str = Field(pattern=r"^news:[0-9a-f]{24}$")
+    source_id: str
+    feed_id: str
+    source_name: str
+    publisher: str
+    source_type: str
+    title: str = Field(min_length=1, max_length=500)
+    content: str = ""
+    content_scope: Literal["excerpt", "metadata_only"]
+    content_rights: Literal["excerpt_only"] = "excerpt_only"
+    original_url: AnyHttpUrl
+    canonical_url: str
+    source_item_id: str | None = None
+    author: str | None = None
+    published_at: datetime | None = None
+    published_at_precision: Literal["date", "datetime", "missing"]
+    collected_at: datetime
+    content_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    duplicate_of: str | None = None
+    processing_status: Literal["collected", "partial"]
+    parser_version: str
+    limitations: list[str] = Field(default_factory=list)
+
+    @field_validator("published_at", "collected_at")
+    @classmethod
+    def timezone_required(cls, value: datetime | None):
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("时间字段必须包含时区")
+        return value
+
+
+class CollectionRun(BaseModel):
+    run_id: str
+    source_id: str
+    feed_id: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: Literal["running", "available", "partial", "error"]
+    http_status: int | None = None
+    content_bytes: int = 0
+    fetched_count: int = 0
+    accepted_count: int = 0
+    inserted_count: int = 0
+    updated_count: int = 0
+    unchanged_count: int = 0
+    skipped_count: int = 0
+    error_count: int = 0
+    errors: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class SchedulerRunResult(BaseModel):
+    run_id: str
+    trigger: Literal["manual", "scheduled"]
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: Literal["running", "available", "partial", "error"]
+    feed_count: int = 0
+    collection_count: int = 0
+    inserted_count: int = 0
+    updated_count: int = 0
+    unchanged_count: int = 0
+    error_count: int = 0
+    duration_ms: int = Field(default=0, ge=0)
+    collections: list[CollectionRun] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class SchedulerStatus(BaseModel):
+    enabled: bool
+    storage_backend: Literal["sqlite", "postgres"]
+    running: bool
+    run_in_progress: bool
+    interval_minutes: int = Field(ge=5, le=1440)
+    timezone: str
+    feed_ids: list[str]
+    next_run_at: datetime | None = None
+    last_run_id: str | None = None
+    last_trigger: Literal["manual", "scheduled"] | None = None
+    last_started_at: datetime | None = None
+    last_finished_at: datetime | None = None
+    last_status: Literal["running", "available", "partial", "error"] | None = None
+    last_error: str | None = None
+    run_count: int = Field(ge=0)
+    duration_ms: int | None = Field(default=None, ge=0)
+    limitations: list[str]
+
+
+class NewsListResponse(BaseModel):
+    status: Literal["available", "missing"]
+    items: list[NewsItem]
+    total: int
+    limit: int
+    offset: int
+    limitations: list[str]
+
+
+class FinSightStats(BaseModel):
+    news_total: int
+    with_content_count: int
+    with_published_at_count: int
+    duplicate_count: int
+    by_source: dict[str, int]
+    latest_published_at: datetime | None
+    latest_collected_at: datetime | None
+    limitations: list[str]
+
+
+class AnalysisResult(BaseModel):
+    analysis_id: str
+    news_id: str = Field(pattern=r"^news:[0-9a-f]{24}$")
+    task: Literal["emotion", "newscat", "entity"]
+    status: Literal["completed", "error"]
+    answer: str | None = None
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    decision: Literal["auto", "hint", "abstain"] | None = None
+    decision_reason: str | None = None
+    schema_valid: bool | None = None
+    request_id: str
+    adapter_version: str | None = None
+    prompt_version: str | None = None
+    flags: list[str] = Field(default_factory=list)
+    probs: dict[str, Any] | None = None
+    wall_ms: int | None = None
+    raw_response: dict[str, Any]
+    input_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    event_type: str = "无"
+    retrieved_at: datetime
+
+
+class AnalysisRun(BaseModel):
+    run_id: str
+    feed_id: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: Literal["running", "available", "partial", "error"]
+    requested_count: int = 0
+    processed_count: int = 0
+    completed_news_count: int = 0
+    partial_news_count: int = 0
+    pending_news_count: int = 0
+    task_success_count: int = 0
+    task_error_count: int = 0
+    skipped_existing_count: int = 0
+    errors: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class AnalysisBatchRequest(BaseModel):
+    feed_id: str | None = None
+    limit: int = Field(default=10, ge=1, le=20)
+    news_id: str | None = Field(default=None, pattern=r"^news:[0-9a-f]{24}$")
+
+
+class NewsAnalysisResponse(BaseModel):
+    news_id: str
+    current_input_hash: str | None
+    items: list[AnalysisResult]
+    history_count: int
+    limitations: list[str]
+
+
+class AnalysisStats(BaseModel):
+    news_total: int
+    fully_analyzed_news_count: int
+    partially_analyzed_news_count: int
+    unanalyzed_news_count: int
+    fully_analyzed_by_feed: dict[str, int]
+    task_success_count: int
+    task_error_attempt_count: int
+    decision_counts: dict[str, dict[str, int]]
+    answer_counts: dict[str, dict[str, int]]
+    input_truncated_count: int
+    evaluation_status: Literal["unlabeled", "partial", "available"] = "unlabeled"
+    macro_f1: float | None = None
+    limitations: list[str]
+
+
+class EmotionHumanLabel(BaseModel):
+    label: Literal["积极", "消极", "中性"] | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class CategoryHumanLabel(BaseModel):
+    label: Literal["公司", "新冠", "经济", "行业", "大盘", "政策", "其它"] | None = None
+    product_category: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class EntityHumanLabel(BaseModel):
+    text: str | None = Field(default=None, max_length=300)
+    entity_type: Literal["organization", "person", "location", "concept", "other", "none"] | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("text")
+    @classmethod
+    def normalize_text(cls, value):
+        return value.strip() or None if value is not None else None
+
+    @model_validator(mode="after")
+    def text_and_type_are_consistent(self):
+        if self.entity_type == "none" and self.text is not None:
+            raise ValueError("entity_type=none 时实体文本必须为空")
+        if self.text is not None and self.entity_type in {None, "none"}:
+            raise ValueError("填写实体文本时必须提供非 none 的 entity_type")
+        if self.text is None and self.entity_type not in {None, "none"}:
+            raise ValueError("没有实体文本时不能填写实体类型")
+        return self
+
+
+class HumanLabels(BaseModel):
+    emotion: EmotionHumanLabel = Field(default_factory=EmotionHumanLabel)
+    newscat: CategoryHumanLabel = Field(default_factory=CategoryHumanLabel)
+    entity: EntityHumanLabel = Field(default_factory=EntityHumanLabel)
+
+
+class EvaluationReviewMetadata(BaseModel):
+    status: Literal["unlabeled", "needs_review", "reviewed", "adjudicated", "stale"]
+    reviewer: str | None = None
+    reviewed_at: datetime | None = None
+    guidelines_version: str
+    notes: str | None = None
+
+
+class EvaluationReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    news_id: str = Field(pattern=r"^news:[0-9a-f]{24}$")
+    content_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    status: Literal["needs_review", "reviewed", "adjudicated"] = "reviewed"
+    reviewer: str = Field(min_length=1, max_length=100)
+    review_notes: str | None = Field(default=None, max_length=3000)
+    guidelines_version: Literal["finsight-eval-v1"] = "finsight-eval-v1"
+    human_labels: HumanLabels = Field(default_factory=HumanLabels)
+
+    @field_validator("reviewer")
+    @classmethod
+    def reviewer_must_be_human_identifier(cls, value):
+        normalized = value.strip()
+        if normalized.casefold() in {"model", "fincuge", "agent", "ai", "auto", "automated", "模型", "自动"}:
+            raise ValueError("评审人必须是实际人工标识，不能使用模型或 Agent 名称")
+        return normalized
+
+    @model_validator(mode="after")
+    def review_has_required_evidence(self):
+        if self.status == "needs_review":
+            if not self.review_notes or len(self.review_notes.strip()) < 5:
+                raise ValueError("无法判断的样本必须填写至少 5 个字符的复核说明")
+            return self
+        labels = self.human_labels
+        if not (
+            labels.emotion.label or labels.newscat.label or labels.entity.text
+            or labels.entity.entity_type == "none"
+        ):
+            raise ValueError("已复核记录至少需要一个人工标签或明确的无实体判断")
+        return self
+
+
+class EvaluationRecord(BaseModel):
+    news_id: str
+    source_id: str
+    feed_id: str
+    title: str
+    text: str
+    content_scope: str
+    content_hash: str | None
+    published_at: datetime | None
+    original_url: AnyHttpUrl
+    model_outputs: dict[str, dict[str, Any]]
+    human_labels: HumanLabels
+    review: EvaluationReviewMetadata
+    history_count: int = Field(default=0, ge=0)
+
+
+class EvaluationQueueResponse(BaseModel):
+    status: Literal["available", "missing"]
+    items: list[EvaluationRecord]
+    total: int
+    limit: int
+    offset: int
+    reviewed_count: int
+    needs_review_count: int
+    stale_review_count: int
+    incomplete_count: int
+    limitations: list[str]
+
+
+class EvaluationReviewResponse(BaseModel):
+    status: Literal["needs_review", "reviewed", "adjudicated"]
+    record: EvaluationRecord
+    history_count: int
+    limitations: list[str]
+
+
+class EvaluationHistoryResponse(BaseModel):
+    items: list[EvaluationRecord]
+    total: int
+    limitations: list[str]
+
+
+class EvaluationReport(BaseModel):
+    record_count: int
+    emotion: dict[str, Any]
+    newscat: dict[str, Any]
+    entity: dict[str, Any]
+    by_feed: dict[str, Any]
+    by_content_length: dict[str, Any]
+    review_coverage: dict[str, Any]
+    evaluation_status: Literal["unlabeled", "partial", "available"]
+    limitations: list[str]
+
+
+class RetrievalStatus(BaseModel):
+    status: Literal["available", "stale", "missing", "error"]
+    n_documents: int = 0
+    manifest_hash: str | None = None
+    model_name: str | None = None
+    dimensions: int | None = None
+    device: Literal["cpu"] = "cpu"
+    current: bool = False
+    limitations: list[str]
+
+
+class RetrievalHit(BaseModel):
+    news_id: str = Field(pattern=r"^news:[0-9a-f]{24}$")
+    title: str
+    original_url: AnyHttpUrl
+    source_id: str
+    feed_id: str
+    published_at: datetime | None
+    score: float
+    semantic_score: float
+    lexical_score: float
+    recall_sources: str
+    excerpt: str
+    content_scope: str
+    model_name: str
+
+
+class RetrievalResponse(BaseModel):
+    status: Literal["available", "missing"]
+    query: str
+    hits: list[RetrievalHit]
+    manifest_hash: str
+    model_name: str
+    retrieval_method: Literal["hybrid_rrf"]
+    lexical_hit_count: int = 0
+    vector_candidate_count: int = 0
+    limitations: list[str]
+
+
+class EventCandidate(BaseModel):
+    candidate_id: str = Field(pattern=r"^candidate:[0-9a-f]{24}$")
+    left_news_id: str
+    right_news_id: str
+    left_title: str
+    right_title: str
+    left_url: AnyHttpUrl
+    right_url: AnyHttpUrl
+    left_feed_id: str
+    right_feed_id: str
+    left_published_at: datetime | None
+    right_published_at: datetime | None
+    status: Literal["candidate", "needs_review", "confirmed", "rejected"]
+    semantic_score: float
+    title_similarity: float
+    time_distance_days: float
+    shared_terms: list[str]
+    entity_signal: str
+    conflict_reasons: list[str]
+    evidence: list[str]
+    match_version: str
+    event_id: str | None = None
+    detected_at: datetime
+    reviewed_at: datetime | None = None
+    reviewer: str | None = None
+    verification_notes: str | None = None
+
+
+class CandidateRun(BaseModel):
+    run_id: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: Literal["running", "available", "partial", "error"]
+    manifest_hash: str
+    match_version: str
+    considered_pair_count: int = 0
+    new_candidate_count: int = 0
+    existing_candidate_count: int = 0
+    needs_review_count: int = 0
+    document_difference_count: int = 0
+    duplicate_pair_count: int = 0
+    time_excluded_pair_count: int = 0
+    truncated_candidate_count: int = 0
+    errors: list[str] = Field(default_factory=list)
+    limitations: list[str]
+
+
+class EventReviewRequest(BaseModel):
+    candidate_id: str = Field(pattern=r"^candidate:[0-9a-f]{24}$")
+    action: Literal["confirm", "reject"]
+    event_title: str | None = Field(default=None, max_length=200)
+    event_type: str = Field(default="unknown", max_length=100)
+    reviewer: str = Field(min_length=1, max_length=100)
+    verification_notes: str = Field(min_length=10, max_length=3000)
+
+    @field_validator("reviewer")
+    @classmethod
+    def reviewer_must_be_human_identifier(cls, value):
+        normalized = value.strip()
+        if normalized.casefold() in {"model", "fincuge", "agent", "ai", "auto", "automated", "模型", "自动"}:
+            raise ValueError("评审人必须是实际人工标识，不能使用模型或 Agent 名称")
+        return normalized
+
+
+class EventTimelineItem(BaseModel):
+    news_id: str
+    title: str
+    original_url: AnyHttpUrl
+    feed_id: str
+    source_id: str
+    published_at: datetime | None
+    verification_notes: str | None = None
+
+
+class EventRecord(BaseModel):
+    event_id: str = Field(pattern=r"^event:[0-9a-f]{24}$")
+    event_title: str
+    event_type: str
+    summary: str | None = None
+    status: Literal["confirmed"] = "confirmed"
+    first_seen_at: datetime | None
+    last_seen_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    reviewer: str
+    verification_notes: str
+
+
+class EventDetail(BaseModel):
+    event: EventRecord
+    members: list[EventTimelineItem]
+    revision_count: int
+    limitations: list[str]
+
+
+class EventReviewResponse(BaseModel):
+    status: Literal["confirmed", "rejected"]
+    candidate_id: str
+    event_id: str | None = None
+    detail: EventDetail | None = None
+    limitations: list[str]
+
+
+class EventEvaluationReport(BaseModel):
+    status: Literal["unlabeled", "insufficient", "partial", "available"]
+    candidate_total: int = Field(ge=0)
+    reviewed_candidate_count: int = Field(ge=0)
+    confirmed_candidate_count: int = Field(ge=0)
+    rejected_candidate_count: int = Field(ge=0)
+    pending_candidate_count: int = Field(ge=0)
+    review_coverage: float | None = Field(default=None, ge=0, le=1)
+    observed_acceptance_rate: float | None = Field(default=None, ge=0, le=1)
+    candidate_precision: float | None = Field(default=None, ge=0, le=1)
+    candidate_precision_wilson_95: list[float] | None = None
+    event_cluster_precision: float | None = Field(default=None, ge=0, le=1)
+    event_cluster_recall: float | None = Field(default=None, ge=0, le=1)
+    minimum_reviewed_candidates: int = Field(gt=0)
+    limitations: list[str]
+
+
+class AgentToolTrace(BaseModel):
+    tool: str
+    arguments: dict[str, Any]
+    status: Literal["available", "missing", "error"]
+    latency_ms: int
+    result_ids: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class AgentEvidence(BaseModel):
+    evidence_id: str
+    kind: Literal["news_article", "event_archive"]
+    title: str
+    source: str
+    source_locator: str
+    url: AnyHttpUrl | None = None
+    published_at: datetime | None = None
+    text: str
+    limitations: list[str] = Field(default_factory=list)
+
+
+class AgentClaim(BaseModel):
+    claim_id: str = Field(pattern=r"^claim:[0-9a-f]{24}$")
+    claim_type: Literal["fact", "source_statement", "unknown"]
+    text: str
+    evidence_ids: list[str] = Field(default_factory=list)
+    support_status: Literal["supported", "unknown"] = "unknown"
+    quote: str | None = None
+    rule_id: str | None = None
+
+
+class AgentCoverage(BaseModel):
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    scope: str
+    index_manifest_hash: str | None = None
+    lexical_hit_count: int | None = None
+    max_semantic_score: float | None = None
+    result_count: int = 0
+
+
+class AgentAskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    top_k: int = Field(default=5, ge=1, le=10)
+
+
+class AgentResponse(BaseModel):
+    session_id: str
+    question: str
+    status: Literal["available", "partial", "missing", "needs_input", "error"]
+    direct_answer: str
+    claims: list[AgentClaim]
+    evidence: list[AgentEvidence]
+    unknowns: list[str]
+    tool_trace: list[AgentToolTrace]
+    coverage: AgentCoverage
+    limitations: list[str]
+    errors: list[str]
+    created_at: datetime
+
+
+class TopicDefinition(BaseModel):
+    topic_id: str = Field(pattern=r"^[a-z][a-z0-9_]{2,50}$")
+    canonical_name: str
+    aliases: list[str]
+    topic_type: str
+    match_version: str = "topic-alias-v1"
+
+
+class TopicAssignment(BaseModel):
+    news_id: str
+    topic_id: str
+    input_hash: str
+    match_version: str
+    matched_alias: str
+    match_field: Literal["title", "content"]
+    start_offset: int = Field(ge=0)
+    end_offset: int = Field(gt=0)
+    evidence_text: str
+    method: Literal["literal_alias_v1"] = "literal_alias_v1"
+
+
+class TopicSummary(BaseModel):
+    topic_id: str
+    canonical_name: str
+    aliases: list[str]
+    topic_type: str
+    match_version: str
+    news_count: int
+    event_count: int
+
+
+class TopicNewsItem(BaseModel):
+    news_id: str
+    title: str
+    original_url: AnyHttpUrl
+    published_at: datetime | None
+    matched_alias: str
+    match_field: Literal["title", "content"]
+    start_offset: int
+    end_offset: int
+    evidence_text: str
+
+
+class TopicTrendPoint(BaseModel):
+    date: str
+    news_count: int
+
+
+class TopicBuildRun(BaseModel):
+    run_id: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: Literal["running", "available", "partial", "error"]
+    match_version: str
+    processed_news_count: int = 0
+    assignment_count: int = 0
+    new_assignment_count: int = 0
+    existing_assignment_count: int = 0
+    errors: list[str] = Field(default_factory=list)
+    limitations: list[str]
+
+
+class TopicDetail(BaseModel):
+    topic: TopicSummary
+    news: list[TopicNewsItem]
+    related_events: list[EventRecord]
+    trend: list[TopicTrendPoint]
+    limitations: list[str]
+
+
+class BriefingItem(BaseModel):
+    text: str
+    evidence_ids: list[str]
+    status: Literal["available", "partial", "missing", "needs_review"]
+
+
+class BriefingSection(BaseModel):
+    section_id: Literal["events", "domain_overview", "policy_updates", "industry_news", "watch_items"]
+    title: str
+    status: Literal["available", "partial", "missing", "needs_review"]
+    items: list[BriefingItem]
+
+
+class BriefingCoverage(BaseModel):
+    news_count: int
+    feed_counts: dict[str, int]
+    with_content_count: int
+    excerpt_count: int
+    confirmed_event_count: int
+    needs_review_candidate_count: int
+    earliest_published_at: datetime | None
+    latest_published_at: datetime | None
+
+
+class Briefing(BaseModel):
+    briefing_id: str = Field(pattern=r"^briefing:[0-9a-f]{24}$")
+    briefing_date: str
+    generated_at: datetime
+    status: Literal["available", "partial", "missing"]
+    sections: list[BriefingSection]
+    evidence: list[AgentEvidence]
+    coverage: BriefingCoverage
+    limitations: list[str]
+
+
+class BriefingRequest(BaseModel):
+    date: str | None = Field(default=None, pattern=r"^20\d{2}-\d{2}-\d{2}$")
+    top_k: int = Field(default=5, ge=1, le=10)

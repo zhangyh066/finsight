@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      FIP_DATA_DIR: ${{ github.workspace }}/.ci-data
+      FIP_FINSIGHT_RETRIEVAL_BACKEND: file
+      FIP_FINSIGHT_SCHEDULE_ENABLED: "false"
+      FIP_FINSIGHT_SCHEDULER_STORE: sqlite
+      FIP_FINSIGHT_BRIEFING_STORE: sqlite
+      FIP_FINSIGHT_AGENT_STORE: sqlite
+      FIP_FINSIGHT_TOPIC_STORE: sqlite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q -p no:cacheprovider
+      - run: python -m pip check
+      - run: python scripts/check_docs.py
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run typecheck
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: npm audit --omit=dev
+        working-directory: web

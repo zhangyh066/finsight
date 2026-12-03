@@ -1,0 +1,404 @@
+import hashlib
+import re
+import time
+from datetime import datetime, timedelta
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from app.finsight.agent_tools import AgentError, article_evidence, event_evidence
+from app.finsight.models import (
+    AgentAskRequest,
+    AgentClaim,
+    AgentCoverage,
+    AgentResponse,
+    AgentToolTrace,
+)
+
+
+GENERIC_PHRASES = [
+    "最近一个月", "最近一周", "最近三天", "有哪些", "有什么", "发生了什么", "相关报道", "请告诉我",
+    "重要财经", "重要", "近期", "最近", "今天", "本周", "产业", "新闻", "事件", "报道", "怎么样",
+    "如何", "一下", "请", "变化", "的",
+]
+
+
+class AgentPlanner:
+    NEWS_ID = re.compile(r"news:[0-9a-f]{24}")
+    EVENT_ID = re.compile(r"event:[0-9a-f]{24}")
+    ENTITY_ALIASES = {
+        "宁德时代": ["宁德时代", "CATL", "300750"],
+        "贵州茅台": ["贵州茅台", "600519"],
+        "中国平安": ["中国平安", "601318"],
+        "比亚迪": ["比亚迪", "002594"],
+    }
+
+    def __init__(self, now):
+        self.now = now
+
+    def time_range(self, question):
+        local = self.now.astimezone(ZoneInfo("Asia/Shanghai"))
+        explicit = re.search(r"(20\d{2})年(\d{1,2})月(\d{1,2})日", question)
+        if explicit:
+            year, month, day = map(int, explicit.groups())
+            start = datetime(year, month, day, tzinfo=ZoneInfo("Asia/Shanghai"))
+            return start, start + timedelta(days=1), "指定日期"
+        if "最近一周" in question or "最近7天" in question or "近一周" in question:
+            return local - timedelta(days=7), local, "最近一周"
+        if "最近一个月" in question or "最近30天" in question or "近一个月" in question:
+            return local - timedelta(days=30), local, "最近一个月"
+        if "最近三天" in question or "最近3天" in question:
+            return local - timedelta(days=3), local, "最近三天"
+        if "今天" in question:
+            start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+            return start, start + timedelta(days=1), "今天"
+        if "近期" in question or "最近" in question:
+            return local - timedelta(days=30), local, "近期（默认30天）"
+        return None, None, "当前索引全部时间范围"
+
+    def clean_query(self, question):
+        query = question
+        query = re.sub(r"20\d{2}年\d{1,2}月\d{1,2}日", " ", query)
+        for phrase in sorted(GENERIC_PHRASES, key=len, reverse=True):
+            query = query.replace(phrase, " ")
+        return " ".join(query.split()).strip(" ？?。")
+
+    def plan(self, question):
+        news_ids = list(dict.fromkeys(self.NEWS_ID.findall(question)))
+        event_ids = list(dict.fromkeys(self.EVENT_ID.findall(question)))
+        start, end, scope = self.time_range(question)
+        if "对比" in question:
+            return {
+                "intent": "compare",
+                "news_ids": news_ids,
+                "needs_input": len(news_ids) != 2,
+                "start_at": start,
+                "end_at": end,
+                "scope": scope,
+            }
+        if event_ids:
+            return {"intent": "event_detail", "event_id": event_ids[0], "start_at": start, "end_at": end, "scope": scope}
+        if news_ids:
+            return {"intent": "news_detail", "news_id": news_ids[0], "start_at": start, "end_at": end, "scope": scope}
+        query = self.clean_query(question)
+        required_terms = [
+            alias
+            for aliases in self.ENTITY_ALIASES.values()
+            for alias in aliases
+            if alias.casefold() in question.casefold()
+        ]
+        if "经营" in query:
+            subject = query.split("经营", 1)[0].strip(" 。？?。")
+            if subject and subject not in required_terms:
+                required_terms.append(subject)
+        return {
+            "intent": "general",
+            "query": query,
+            "required_terms": required_terms,
+            "needs_input": not query and not any(marker in question for marker in ["新闻", "财经", "最近", "今天"]),
+            "start_at": start,
+            "end_at": end,
+            "scope": scope,
+        }
+
+
+class FinSightAgent:
+    def __init__(self, repository, tools, now):
+        self.repository = repository
+        self.tools = tools
+        self.now = now
+        self.max_tool_calls = 4
+        self.max_seconds = 30
+
+    @staticmethod
+    def _claim(text, claim_type, evidence_ids, quote=None, rule_id=None):
+        identity = f"{claim_type}|{text}|{'|'.join(sorted(evidence_ids))}"
+        return AgentClaim(
+            claim_id="claim:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24],
+            claim_type=claim_type,
+            text=text,
+            evidence_ids=evidence_ids,
+            support_status="supported" if claim_type != "unknown" else "unknown",
+            quote=quote,
+            rule_id=rule_id,
+        )
+
+    @staticmethod
+    def _validate(claims, evidence):
+        evidence_by_id = {item.evidence_id: item for item in evidence}
+        for claim in claims:
+            if claim.claim_type == "unknown":
+                continue
+            if not claim.evidence_ids:
+                raise AgentError("evidence_validation_failed", "结论缺少证据")
+            for evidence_id in claim.evidence_ids:
+                if evidence_id not in evidence_by_id:
+                    raise AgentError("evidence_validation_failed", f"未知 evidence_id：{evidence_id}")
+            if claim.claim_type == "source_statement":
+                if not claim.quote or any(
+                    claim.quote not in evidence_by_id[evidence_id].text
+                    for evidence_id in claim.evidence_ids
+                ):
+                    raise AgentError("evidence_validation_failed", "来源陈述不在对应原文中")
+            if claim.claim_type == "fact" and claim.rule_id not in {
+                "event_member_count", "comparison", "database_count",
+            }:
+                raise AgentError("evidence_validation_failed", "事实结论缺少允许的计算规则")
+
+    @staticmethod
+    def _result_ids(result):
+        if isinstance(result, dict):
+            records = result.get("records", [])
+            ids = [f"news:{record.news_id}:article" for record in records]
+            if result.get("detail"):
+                ids.insert(0, f"event:{result['detail'].event.event_id}:archive")
+            if result.get("left") and result.get("right"):
+                ids.extend([
+                    f"news:{result['left'].news_id}:article",
+                    f"news:{result['right'].news_id}:article",
+                ])
+            return list(dict.fromkeys(ids))
+        if isinstance(result, list):
+            ids = []
+            for item in result:
+                if hasattr(item, "event"):
+                    ids.append(f"event:{item.event.event_id}:archive")
+                elif hasattr(item, "news_id"):
+                    ids.append(f"news:{item.news_id}:article")
+            return ids
+        if hasattr(result, "event"):
+            return [f"event:{result.event.event_id}:archive"]
+        if hasattr(result, "news_id"):
+            return [f"news:{result.news_id}:article"]
+        return []
+
+    def run(self, request: AgentAskRequest) -> AgentResponse:
+        started = time.perf_counter()
+        created_at = self.now()
+        session_id = uuid4().hex
+        self.repository.start(session_id, request.question, created_at)
+        planner = AgentPlanner(created_at)
+        plan = planner.plan(request.question)
+        traces = []
+        evidence = []
+        claims = []
+        unknowns = []
+        limitations = [
+            "回答只覆盖当前已采集新闻和已复核事件，不代表全网、实时热点或完整经营情况。",
+            "新闻情绪和语义相似不构成股票预测、投资价值或因果判断。",
+        ]
+        errors = []
+        status = "missing"
+        direct_answer = "未找到可支持回答的直接材料。"
+        coverage = AgentCoverage(
+            start_at=plan["start_at"],
+            end_at=plan["end_at"],
+            scope=plan["scope"],
+        )
+
+        def call(tool, arguments, function):
+            if len(traces) >= self.max_tool_calls:
+                raise AgentError("tool_budget_exceeded", "工具调用次数超过上限")
+            if time.perf_counter() - started > self.max_seconds:
+                raise AgentError("timeout", "Agent 执行时间超过上限")
+            tool_started = time.perf_counter()
+            try:
+                result = function()
+            except Exception as exc:
+                trace = AgentToolTrace(
+                    tool=tool,
+                    arguments=arguments,
+                    status="error",
+                    latency_ms=round((time.perf_counter() - tool_started) * 1000),
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+                traces.append(trace)
+                self.repository.log(session_id, len(traces), trace)
+                raise AgentError("tool_failed", f"{tool}: {type(exc).__name__}: {exc}") from exc
+            result_ids = self._result_ids(result)
+            trace = AgentToolTrace(
+                tool=tool,
+                arguments=arguments,
+                status="available" if result_ids else "missing",
+                latency_ms=round((time.perf_counter() - tool_started) * 1000),
+                result_ids=result_ids,
+            )
+            traces.append(trace)
+            self.repository.log(session_id, len(traces), trace)
+            return result
+
+        def add_event(detail, records):
+            archive = event_evidence(detail)
+            evidence.append(archive)
+            claims.append(self._claim(
+                f"事件档案《{detail.event.event_title}》包含 {len(detail.members)} 篇材料，复核人为 {detail.event.reviewer}。",
+                "fact",
+                [archive.evidence_id],
+                rule_id="event_member_count",
+            ))
+            for record in records:
+                item = article_evidence(record)
+                evidence.append(item)
+                claims.append(self._claim(
+                    f"《{record.title}》（{record.publisher}，{record.published_at.isoformat() if record.published_at else '时间未知'}）",
+                    "source_statement",
+                    [item.evidence_id],
+                    quote=record.title,
+                ))
+
+        try:
+            if plan.get("needs_input"):
+                return self.repository.finish(AgentResponse(
+                    session_id=session_id,
+                    question=request.question,
+                    status="needs_input",
+                    direct_answer="请明确要查询的主题、事件或两条需要对比的 news_id。",
+                    claims=[],
+                    evidence=[],
+                    unknowns=["缺少明确的研究对象或对比材料"],
+                    tool_trace=traces,
+                    coverage=coverage,
+                    limitations=limitations,
+                    errors=[],
+                    created_at=created_at,
+                ))
+            intent = plan["intent"]
+            if intent == "compare":
+                left_id, right_id = plan["news_ids"]
+                result = call("compare_news", {"left_id": left_id, "right_id": right_id},
+                              lambda: self.tools.compare_news(left_id, right_id))
+                left, right, metrics = result["left"], result["right"], result["metrics"]
+                left_evidence, right_evidence = article_evidence(left), article_evidence(right)
+                evidence.extend([left_evidence, right_evidence])
+                comparison_text = (
+                    f"两篇材料共享主题词 {len(metrics['shared_terms'])} 个；左侧独有数字 {len(metrics['left_only_numbers'])} 项，"
+                    f"右侧独有数字 {len(metrics['right_only_numbers'])} 项；标题相似度 {metrics['title_similarity']:.3f}。"
+                )
+                claims.append(self._claim(
+                    comparison_text,
+                    "fact",
+                    [left_evidence.evidence_id, right_evidence.evidence_id],
+                    rule_id="comparison",
+                ))
+                direct_answer = comparison_text + " 仅比较文本差异，不判断哪篇更真实。"
+                status = "available"
+            elif intent == "news_detail":
+                record = call("get_news_detail", {"news_id": plan["news_id"]},
+                              lambda: self.tools.get_news_detail(plan["news_id"]))
+                item = article_evidence(record)
+                evidence.append(item)
+                claims.append(self._claim(
+                    f"《{record.title}》（{record.publisher}，{record.published_at.isoformat() if record.published_at else '时间未知'}）",
+                    "source_statement", [item.evidence_id], quote=record.title,
+                ))
+                direct_answer = f"已找到原始报道《{record.title}》，来源为{record.publisher}，可继续核对原文。"
+                status = "available"
+            elif intent == "event_detail":
+                result = call("get_event_detail", {"event_id": plan["event_id"]},
+                              lambda: self.tools.get_event_detail(plan["event_id"]))
+                add_event(result["detail"], result["records"])
+                direct_answer = f"事件《{result['detail'].event.event_title}》包含 {len(result['detail'].members)} 篇材料，时间线及原始链接如下。"
+                status = "available"
+            else:
+                query = plan["query"]
+                result = call("search_news", {
+                    "query": query,
+                    "start_at": plan["start_at"].isoformat() if plan["start_at"] else None,
+                    "end_at": plan["end_at"].isoformat() if plan["end_at"] else None,
+                    "top_k": request.top_k,
+                }, lambda: self.tools.search_news(
+                    query=query,
+                    start_at=plan["start_at"],
+                    end_at=plan["end_at"],
+                    top_k=request.top_k,
+                ))
+                coverage.lexical_hit_count = result["lexical_hit_count"]
+                coverage.max_semantic_score = result["max_semantic_score"]
+                coverage.index_manifest_hash = result["manifest_hash"]
+                records = result["records"]
+                required_terms = plan.get("required_terms", [])
+                if required_terms:
+                    records = [
+                        record for record in records
+                        if any(
+                            alias.casefold() in f"{record.title}\n{record.content}".casefold()
+                            for alias in required_terms
+                        )
+                    ]
+                supported_news = bool(records) and (
+                    result["browse"]
+                    or (result["lexical_hit_count"] or 0) > 0
+                    or (result["max_semantic_score"] or 0) >= 0.65
+                )
+                if required_terms and not records:
+                    unknowns.append("指定主体在标题或 feed 摘要中没有直接命中，已排除其它语义近邻")
+                    limitations.append("指定主体缺少直接材料时，不用泛词或其它公司报道代替。")
+                event_matches = []
+                if any(marker in request.question for marker in ["事件", "时间线", "后续"]):
+                    event_matches = call("search_events", {"query": query, "limit": request.top_k},
+                                         lambda: self.tools.search_events(query, request.top_k))
+                    if event_matches:
+                        detail_result = call(
+                            "get_event_detail",
+                            {"event_id": event_matches[0].event.event_id},
+                            lambda: self.tools.get_event_detail(event_matches[0].event.event_id),
+                        )
+                        add_event(detail_result["detail"], detail_result["records"])
+                        direct_answer = (
+                            f"找到 {len(event_matches)} 个已复核事件档案；首要事件为《{event_matches[0].event.event_title}》。"
+                            "事件关联不等于事实已独立验证。"
+                        )
+                        status = "available"
+                    else:
+                        unknowns.append("当前没有匹配的已复核事件档案")
+                if supported_news and not event_matches:
+                    for record in records:
+                        item = article_evidence(record)
+                        evidence.append(item)
+                        claims.append(self._claim(
+                            f"《{record.title}》（{record.publisher}，{record.published_at.isoformat() if record.published_at else '时间未知'}）",
+                            "source_statement", [item.evidence_id], quote=record.title,
+                        ))
+                    if not event_matches:
+                        direct_answer = (
+                            f"在{plan['scope']}的当前采集范围内，找到 {len(records)} 条相关报道线索；"
+                            "仅按原文列出，不将语义相关性或新闻数量解释为市场趋势。"
+                        )
+                        status = "partial" if unknowns or not result["browse"] else "available"
+                elif not event_matches:
+                    unknowns.append("缺少可直接支持该问题的原始新闻或公告")
+                    direct_answer = (
+                        f"在{plan['scope']}的当前采集范围内，未找到足以支持该问题的直接材料，"
+                        "不能据此作出经营、政策或市场判断。"
+                    )
+                    status = "missing"
+                if not supported_news and event_matches:
+                    limitations.append("未找到可补充该事件的直接新闻证据，回答仅基于事件档案。")
+                if result["lexical_hit_count"] == 0 and records and not event_matches:
+                    limitations.append("本次没有精确词法命中；低分语义近邻未用于支持事实性回答。")
+            evidence = list({item.evidence_id: item for item in evidence}.values())
+            claims = list({claim.claim_id: claim for claim in claims}.values())
+            self._validate(claims, evidence)
+            coverage.result_count = len(evidence)
+            if unknowns and status == "available":
+                status = "partial"
+        except AgentError as exc:
+            status = "error"
+            direct_answer = "工具执行或证据校验失败，未生成无依据回答。"
+            claims = []
+            errors.append(f"{exc.code}: {exc}")
+            unknowns.append("本次回答失败，请检查工具日志和缺失材料")
+        response = AgentResponse(
+            session_id=session_id,
+            question=request.question,
+            status=status,
+            direct_answer=direct_answer,
+            claims=claims,
+            evidence=evidence,
+            unknowns=unknowns,
+            tool_trace=traces,
+            coverage=coverage,
+            limitations=limitations,
+            errors=errors,
+            created_at=created_at,
+        )
+        return self.repository.finish(response)

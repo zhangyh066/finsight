@@ -1,0 +1,405 @@
+const API_BASE = process.env.FINSIGHT_API_BASE_URL ?? "http://127.0.0.1:8100";
+
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 240);
+    throw new Error(`API ${response.status}: ${detail}`);
+  }
+  return response.json() as Promise<T>;
+}
+
+export type DataStatus = "available" | "partial" | "missing" | "error" | "needs_input";
+
+export interface NewsItem {
+  news_id: string;
+  title: string;
+  content: string;
+  source_name: string;
+  publisher: string;
+  source_type: string;
+  source_id: string;
+  feed_id: string;
+  original_url: string;
+  published_at: string | null;
+  collected_at: string;
+  content_scope: string;
+  content_rights: string;
+  processing_status: string;
+  content_hash: string | null;
+  duplicate_of: string | null;
+  limitations: string[];
+}
+
+export interface NewsListResponse {
+  status: DataStatus;
+  items: NewsItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  limitations: string[];
+}
+
+export interface AnalysisResult {
+  analysis_id: string;
+  task: "emotion" | "newscat" | "entity";
+  status: "completed" | "error";
+  answer: string | null;
+  confidence: number | null;
+  decision: "auto" | "hint" | "abstain" | null;
+  decision_reason: string | null;
+  request_id: string;
+  adapter_version: string | null;
+  prompt_version: string | null;
+  flags: string[];
+  wall_ms: number | null;
+}
+
+export interface NewsAnalysisResponse {
+  news_id: string;
+  current_input_hash: string | null;
+  items: AnalysisResult[];
+  history_count: number;
+  limitations: string[];
+}
+
+export interface EventMember {
+  news_id: string;
+  title: string;
+  original_url: string;
+  feed_id: string;
+  source_id: string;
+  published_at: string | null;
+  verification_notes: string | null;
+}
+
+export interface EventRecord {
+  event_id: string;
+  event_title: string;
+  event_type: string;
+  summary: string | null;
+  status: string;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  created_at: string;
+  updated_at: string;
+  reviewer: string;
+  verification_notes: string;
+}
+
+export interface EventDetail {
+  event: EventRecord;
+  members: EventMember[];
+  revision_count: number;
+  limitations: string[];
+}
+
+export interface EventCandidate {
+  candidate_id: string;
+  left_news_id: string;
+  right_news_id: string;
+  left_title: string;
+  right_title: string;
+  left_url: string;
+  right_url: string;
+  left_feed_id: string;
+  right_feed_id: string;
+  left_published_at: string | null;
+  right_published_at: string | null;
+  match_version: string;
+  status: "candidate" | "needs_review" | "confirmed" | "rejected";
+  semantic_score: number;
+  title_similarity: number;
+  time_distance_days: number;
+  conflict_reasons: string[];
+  shared_terms: string[];
+  evidence: string[];
+  event_id: string | null;
+  detected_at: string;
+  reviewed_at: string | null;
+  reviewer: string | null;
+  verification_notes: string | null;
+}
+
+export interface EventReviewResponse {
+  status: "confirmed" | "rejected";
+  candidate_id: string;
+  event_id: string | null;
+  detail: EventDetail | null;
+  limitations: string[];
+}
+
+export interface EventEvaluationReport {
+  status: "unlabeled" | "insufficient" | "partial" | "available";
+  candidate_total: number;
+  reviewed_candidate_count: number;
+  confirmed_candidate_count: number;
+  rejected_candidate_count: number;
+  pending_candidate_count: number;
+  review_coverage: number | null;
+  observed_acceptance_rate: number | null;
+  candidate_precision: number | null;
+  candidate_precision_wilson_95: [number, number] | null;
+  event_cluster_precision: number | null;
+  event_cluster_recall: number | null;
+  minimum_reviewed_candidates: number;
+  limitations: string[];
+}
+
+export interface TopicSummary {
+  topic_id: string;
+  canonical_name: string;
+  aliases: string[];
+  topic_type: string;
+  match_version: string;
+  news_count: number;
+  event_count: number;
+}
+
+export interface TopicNewsItem {
+  news_id: string;
+  title: string;
+  original_url: string;
+  published_at: string | null;
+  matched_alias: string;
+  match_field: "title" | "content";
+  start_offset: number;
+  end_offset: number;
+  evidence_text: string;
+}
+
+export interface TopicTrendPoint {
+  date: string;
+  news_count: number;
+}
+
+export interface TopicDetail {
+  topic: TopicSummary;
+  news: TopicNewsItem[];
+  related_events: EventRecord[];
+  trend: TopicTrendPoint[];
+  limitations: string[];
+}
+
+export interface AgentClaim {
+  claim_id: string;
+  claim_type: "fact" | "source_statement" | "unknown";
+  text: string;
+  evidence_ids: string[];
+  support_status: string;
+  quote: string | null;
+  rule_id: string | null;
+}
+
+export interface AgentEvidence {
+  evidence_id: string;
+  kind: "news_article" | "event_archive";
+  title: string;
+  source: string;
+  source_locator: string;
+  url: string | null;
+  published_at: string | null;
+  text: string;
+  limitations: string[];
+}
+
+export interface AgentToolTrace {
+  tool: string;
+  arguments: Record<string, unknown>;
+  status: "available" | "missing" | "error";
+  latency_ms: number;
+  result_ids: string[];
+  error: string | null;
+}
+
+export interface AgentResponse {
+  session_id: string;
+  question: string;
+  status: DataStatus;
+  direct_answer: string;
+  claims: AgentClaim[];
+  evidence: AgentEvidence[];
+  unknowns: string[];
+  tool_trace: AgentToolTrace[];
+  coverage: {
+    start_at: string | null;
+    end_at: string | null;
+    scope: string;
+    index_manifest_hash: string | null;
+    lexical_hit_count: number | null;
+    max_semantic_score: number | null;
+    result_count: number;
+  };
+  limitations: string[];
+  errors: string[];
+  created_at: string;
+}
+
+export interface FinSightStats {
+  news_total: number;
+  with_content_count: number;
+  with_published_at_count: number;
+  duplicate_count: number;
+  by_source: Record<string, number>;
+  latest_published_at: string | null;
+  latest_collected_at: string | null;
+  limitations: string[];
+}
+
+export interface AnalysisStats {
+  news_total: number;
+  fully_analyzed_news_count: number;
+  unanalyzed_news_count: number;
+  fully_analyzed_by_feed: Record<string, number>;
+  task_success_count: number;
+  task_error_attempt_count: number;
+  evaluation_status: string;
+  macro_f1: number | null;
+}
+
+export interface RetrievalStatus {
+  status: "available" | "stale" | "missing" | "error";
+  n_documents: number;
+  manifest_hash: string | null;
+  model_name: string | null;
+  dimensions: number | null;
+  device: string;
+  current: boolean;
+  limitations: string[];
+}
+
+export interface BriefingItem {
+  text: string;
+  evidence_ids: string[];
+  status: "available" | "partial" | "missing" | "needs_review";
+}
+
+export interface BriefingSection {
+  section_id: "events" | "domain_overview" | "policy_updates" | "industry_news" | "watch_items";
+  title: string;
+  status: "available" | "partial" | "missing" | "needs_review";
+  items: BriefingItem[];
+}
+
+export interface BriefingCoverage {
+  news_count: number;
+  feed_counts: Record<string, number>;
+  with_content_count: number;
+  excerpt_count: number;
+  confirmed_event_count: number;
+  needs_review_candidate_count: number;
+  earliest_published_at: string | null;
+  latest_published_at: string | null;
+}
+
+export interface Briefing {
+  briefing_id: string;
+  briefing_date: string;
+  generated_at: string;
+  status: DataStatus;
+  sections: BriefingSection[];
+  evidence: AgentEvidence[];
+  coverage: BriefingCoverage;
+  limitations: string[];
+}
+
+
+export interface EvaluationModelOutput {
+  answer: string | null;
+  confidence: number | null;
+  decision: "auto" | "hint" | "abstain" | null;
+  request_id: string;
+  adapter_version: string | null;
+  prompt_version: string | null;
+  flags: string[];
+}
+
+export interface EvaluationHumanLabels {
+  emotion: { label: "积极" | "消极" | "中性" | null; notes: string | null };
+  newscat: {
+    label: "公司" | "新冠" | "经济" | "行业" | "大盘" | "政策" | "其它" | null;
+    product_category: string | null;
+    notes: string | null;
+  };
+  entity: {
+    text: string | null;
+    entity_type: "organization" | "person" | "location" | "concept" | "other" | "none" | null;
+    notes: string | null;
+  };
+}
+
+export interface EvaluationRecord {
+  news_id: string;
+  source_id: string;
+  feed_id: string;
+  title: string;
+  text: string;
+  content_scope: string;
+  content_hash: string;
+  published_at: string | null;
+  original_url: string;
+  model_outputs: Record<"emotion" | "newscat" | "entity", EvaluationModelOutput>;
+  human_labels: EvaluationHumanLabels;
+  review: {
+    status: "unlabeled" | "needs_review" | "reviewed" | "adjudicated" | "stale";
+    reviewer: string | null;
+    reviewed_at: string | null;
+    guidelines_version: string;
+    notes: string | null;
+  };
+  history_count: number;
+}
+
+export interface EvaluationQueueResponse {
+  status: "available" | "missing";
+  items: EvaluationRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+  reviewed_count: number;
+  needs_review_count: number;
+  stale_review_count: number;
+  incomplete_count: number;
+  limitations: string[];
+}
+
+export interface EvaluationTaskReport {
+  status: "unlabeled" | "partial" | "available";
+  evaluated_count: number;
+  excluded_count: number;
+  accuracy?: number | null;
+  macro_f1?: number | null;
+  strict_match_accuracy?: number | null;
+  strict_match_wilson_95?: [number, number] | null;
+  accuracy_wilson_95?: [number, number] | null;
+  prediction_in_source_rate?: number | null;
+  limitations: string[];
+}
+
+export interface EvaluationReport {
+  record_count: number;
+  emotion: EvaluationTaskReport;
+  newscat: EvaluationTaskReport;
+  entity: EvaluationTaskReport;
+  review_coverage: {
+    total_news: number;
+    reviewed_record_count: number;
+    needs_review_count: number;
+    stale_review_count: number;
+    incomplete_count: number;
+    eligible_record_count: number;
+    evaluated_by_task: { emotion: number; newscat: number; entity: number };
+  };
+  evaluation_status: "unlabeled" | "partial" | "available";
+  limitations: string[];
+}
+
+export interface EvaluationReviewResponse {
+  status: "needs_review" | "reviewed" | "adjudicated";
+  record: EvaluationRecord;
+  history_count: number;
+  limitations: string[];
+}
