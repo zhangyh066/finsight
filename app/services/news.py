@@ -100,7 +100,7 @@ class NewsService:
             emotion=self._map_result("emotion", outputs["emotion"]),
             news_category=self._map_result("newscat", outputs["newscat"]),
             entity=self._map_result("entity", outputs["entity"]),
-            source_locator="FinCUGE /api/emotion + /api/newscat + /api/entity",
+            source_locator="FinCUGE/emotion + newscat + entity",
         )
         record = NewsRecord(article=article, analysis=analysis, saved_at=collected_at)
         self.store.save(record)

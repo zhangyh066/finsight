@@ -13,7 +13,7 @@ def financial(evidence_id, value, year=2025):
         kind="financial_metric",
         company_id="cn_share:300750",
         source="EFDW",
-        source_locator=f"dws.firm_year_panel/year={year}",
+        source_locator=f"EFDW/year={year}",
         title="ROE",
         value=value,
         unit="ratio",

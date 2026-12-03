@@ -78,6 +78,6 @@ class CompanyResolver:
                 year=year,
                 values=values,
                 units={key: metric_unit(key) for key in values},
-                source_locator=f"dws.firm_year_panel/stkcd={stock_code}/year={year}",
+                source_locator=f"EFDW/stkcd={stock_code}/year={year}",
             ))
         return CompanyFinancialData(profile, panel)

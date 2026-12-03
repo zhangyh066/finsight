@@ -12,7 +12,7 @@ def evidence(evidence_id="efdw:300750:2025:roe", kind="financial_metric", value=
         kind=kind,
         company_id="cn_share:300750",
         source="EFDW",
-        source_locator="dws.firm_year_panel/test",
+        source_locator="EFDW/test",
         title="测试证据",
         value=value,
         period="2025",
