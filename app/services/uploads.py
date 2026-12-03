@@ -42,7 +42,7 @@ class SecureUploadService:
             byte_count = 0
             with os.fdopen(os.open(
                 payload_path,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_BINARY,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
                 0o600,
             ), "wb") as target:
                 while chunk := await upload.read(65536):

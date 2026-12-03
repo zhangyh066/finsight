@@ -52,7 +52,7 @@ def test_mineru_health_reads_only_existing_index_metadata(tmp_path):
         "n_chunks": 2636,
         "created_at": "2026-10-01T19:24:52",
     }), encoding="utf-8")
-    python = tmp_path / ".venv" / "Scripts" / "python.exe"
+    python = Settings(mineru_root=tmp_path).mineru_python
     python.parent.mkdir(parents=True)
     python.write_bytes(b"")
 
