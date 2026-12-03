@@ -39,10 +39,10 @@
 ## 上传前仍需维护者处理
 
 - [x] **选择项目 License**。维护者已授权决定，采用 MIT License，见 `LICENSE` 与 `NOTICE.md`。
-- [ ] 人工复核 `git status`、全部待上传文件和第三方声明。
-- [ ] 创建首次 commit；本环境从未要求或执行过自动 commit。
-- [ ] 确认 GitHub 仓库名称、可见性和远端，随后才执行 push。
-- [ ] push 后检查 GitHub Actions 首次真实运行。当前只验证相同本机命令，**不宣称 GitHub CI 已通过**。
+- [x] 人工复核 `git status`、全部待上传文件和第三方声明，并移除 `web/tsconfig.tsbuildinfo` 构建缓存。
+- [x] 创建首次 commit：`e0d585a feat: add FinSight financial intelligence platform`。
+- [x] 创建并推送公开仓库：`https://github.com/zhangyh066/finsight`，默认分支 `main`。
+- [x] GitHub Actions 已实际通过：运行 `47075916060` 的 backend 与 frontend 均为 success。首次运行发现 Windows 专用 `os.O_BINARY` 和 MinerU 测试路径问题，已由 `d164582 fix: support Linux CI environments` 修复并复验通过。
 - [ ] 若需生产部署，另行解决 Docker 环境、鉴权、备份恢复、多实例锁和 PostgreSQL 供应链审查。
 
 ## 明确不纳入本次发布验收

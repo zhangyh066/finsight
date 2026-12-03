@@ -1,5 +1,7 @@
 # FinSight · 财经信息智能分析平台
 
+[GitHub 仓库](https://github.com/zhangyh066/finsight) · [GitHub Actions CI](https://github.com/zhangyh066/finsight/actions/workflows/ci.yml) · [MIT License](LICENSE)
+
 FinSight 是一个面向财经新闻理解、事件关联和证据检索的 AI 信息分析平台。项目以真实 FinCUGE 微调模型、BGE 检索、固定证据工作流和人工复核为核心，帮助用户理解市场正在发生什么，而不是替用户预测市场或生成投资建议。
 
 当前版本适合研究、产品演示和二次开发。**它不是生产级投资研究系统，也不宣称模型或事件聚类已经通过人工准确率验收。**
