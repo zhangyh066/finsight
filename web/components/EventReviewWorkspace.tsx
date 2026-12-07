@@ -13,7 +13,7 @@ function CandidateSources({ candidate }: { candidate: EventCandidate }) {
         const isLeft = side === "left";
         return (
           <section className="candidate-source" key={side}>
-            <span className="eyebrow">{isLeft ? "左侧材料" : "右侧材料"} · {isLeft ? candidate.left_feed_id : candidate.right_feed_id}</span>
+            <div className="news-meta"><span>{isLeft ? "左侧材料" : "右侧材料"}</span><span>{isLeft ? candidate.left_feed_id : candidate.right_feed_id}</span></div>
             <h3>{isLeft ? candidate.left_title : candidate.right_title}</h3>
             <p className="small muted">发布时间：{formatDate(isLeft ? candidate.left_published_at : candidate.right_published_at)}</p>
             <div className="news-actions">
@@ -154,7 +154,7 @@ export function EventReviewWorkspace({ initialCandidates }: { initialCandidates:
       </aside>
       <section className="review-form">
         <div className="section-header">
-          <div><span className="eyebrow">EVENT CANDIDATE REVIEW</span><h2>候选原文核对</h2></div>
+          <div><span className="eyebrow">原文复核</span><h2>候选原文核对</h2></div>
           <StatusBadge status={selected.status} />
         </div>
         <div className="news-meta">

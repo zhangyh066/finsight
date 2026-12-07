@@ -18,7 +18,6 @@ export default async function EvaluationPage({ searchParams }: {
   return (
     <>
       <div className="page-title">
-        <span className="eyebrow">HUMAN EVALUATION</span>
         <h1>人工评估工作台</h1>
         <p>模型输出只作对照，人工标签独立填写。未评审时不计算准确率，不为了验收自动生成金标。</p>
       </div>

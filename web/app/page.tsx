@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { EmptyState } from "../components/EmptyState";
 import { NewsCard } from "../components/NewsCard";
 import { StatusBadge } from "../components/StatusBadge";
 import {
@@ -19,86 +20,136 @@ export default async function HomePage() {
     apiFetch<FinSightStats>("/api/finsight/stats"),
     apiFetch<AnalysisStats>("/api/finsight/analysis/stats"),
     apiFetch<RetrievalStatus>("/api/finsight/retrieval/status"),
-    apiFetch<NewsListResponse>("/api/finsight/news?limit=4"),
+    apiFetch<NewsListResponse>("/api/finsight/news?limit=5"),
     apiFetch<TopicSummary[]>("/api/finsight/topics"),
     apiFetch<EventDetail[]>("/api/finsight/events"),
   ]);
+  const sample = latest.items[0];
 
   return (
     <>
-      <section className="hero">
-        <span className="eyebrow">FINANCIAL INTELLIGENCE, WITH EVIDENCE</span>
-        <h1>今天，先看懂正在发生什么。</h1>
-        <p>
-          将分散的财经信息整理为可检索的新闻、事件与主题。每个结论都保留来源，
-          每个数据缺口都如实呈现，不用 AI 代替事实判断。
-        </p>
-        <div className="hero-actions">
-          <Link href="/agent" className="button button-accent">开始研究</Link>
-          <Link href="/news" className="button button-secondary">浏览真实新闻</Link>
+      <section className="home-hero">
+        <div className="hero-copy">
+          <h1>读懂财经信息，<br />从证据开始。</h1>
+          <p>
+            FinSight 把新闻原文、模型分析和事件复核分开放置。
+            你得到的不只是一个答案，还有它来自哪里、能证明什么，以及还缺少什么。
+          </p>
+          <div className="hero-actions">
+            <Link href="/agent" className="button button-accent">打开研究助手</Link>
+            <Link href="/news" className="button button-secondary">查看新闻底账</Link>
+          </div>
+        </div>
+        <div className="evidence-proof">
+          <div className="proof-chain" aria-label="证据处理环节">
+            <span>原始材料</span><i aria-hidden="true" /><span>模型分析</span><i aria-hidden="true" /><span>人工复核</span>
+          </div>
+          {sample ? (
+            <>
+              <span className="proof-label">一条真实材料</span>
+              <h2>{sample.title}</h2>
+              <dl className="proof-meta">
+                <div><dt>发布来源</dt><dd>{sample.publisher}</dd></div>
+                <div><dt>发布时间</dt><dd>{formatDate(sample.published_at)}</dd></div>
+                <div><dt>材料范围</dt><dd>{sample.content_scope === "excerpt" ? "feed 摘要或必要片段" : "仅元数据"}</dd></div>
+              </dl>
+              <div className="proof-boundary">
+                <span>这条材料能证明什么？</span>
+                <strong>只证明 {sample.publisher} 在该时间发布了这段内容。</strong>
+                <p>模型情绪、相似报道和企业实际经营状况，需要分别核查。</p>
+              </div>
+              <div className="proof-links">
+                <Link href={`/news/${encodeURIComponent(sample.news_id)}`}>查看材料与模型分析</Link>
+                <a href={sample.original_url} target="_blank" rel="noreferrer">核对原始发布</a>
+              </div>
+              <span className="proof-id">{sample.news_id}</span>
+            </>
+          ) : (
+            <div className="proof-boundary">
+              <span>当前没有可展示的新闻材料</span>
+              <strong>缺少数据时，FinSight 不生成替代内容。</strong>
+              <Link href="/news">前往新闻底账</Link>
+            </div>
+          )}
         </div>
       </section>
 
-      <section className="stats-grid" aria-label="数据覆盖">
-        <div className="stat-card">
-          <span className="stat-label">真实新闻记录</span>
-          <strong className="stat-value">{formatNumber(stats.news_total)}</strong>
-          <span className="stat-note">国家统计局与中国新闻网 · feed 摘要</span>
+      <section className="ledger" aria-label="数据覆盖">
+        <div className="section-header">
+          <div>
+            <h2>采集底账</h2>
+            <p>只描述当前数据库，不代表全网信息或市场热度。</p>
+          </div>
+          <span className="small muted">最新原始发布时间：{formatDate(stats.latest_published_at)}</span>
         </div>
-        <div className="stat-card">
-          <span className="stat-label">FinCUGE 真实推理</span>
-          <strong className="stat-value">{formatNumber(analysis.task_success_count)}</strong>
-          <span className="stat-note">任务完成数，不是准确率</span>
+        <div className="stats-grid">
+          <div className="stat-card">
+            <span className="stat-label">已采集新闻</span>
+            <strong className="stat-value">{formatNumber(stats.news_total)}</strong>
+            <span className="stat-note">真实记录，包含摘要或必要片段</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-label">模型完成任务</span>
+            <strong className="stat-value">{formatNumber(analysis.task_success_count)}</strong>
+            <span className="stat-note">累计调用结果，不是分类准确率</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-label">新闻向量索引</span>
+            <strong className="stat-value">{formatNumber(retrieval.n_documents)}</strong>
+            <span className="stat-note">{retrieval.dimensions} 维 · {retrieval.current ? "当前版本" : "需要更新"}</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-label">已复核事件</span>
+            <strong className="stat-value">{formatNumber(events.length)}</strong>
+            <span className="stat-note">候选不会自动合并为事实事件</span>
+          </div>
         </div>
-        <div className="stat-card">
-          <span className="stat-label">BGE 新闻索引</span>
-          <strong className="stat-value">{retrieval.dimensions} 维</strong>
-          <span className="stat-note">{retrieval.n_documents} 条 · CPU · {retrieval.current ? "当前版本" : "需更新"}</span>
-        </div>
-        <div className="stat-card">
-          <span className="stat-label">已复核事件</span>
-          <strong className="stat-value">{events.length}</strong>
-          <span className="stat-note">候选不自动合并为事实事件</span>
+        <div className="alert alert-info">
+          模型评估状态为 <strong>{analysis.evaluation_status}</strong>，Macro-F1 为 <strong>{analysis.macro_f1 ?? "未标注"}</strong>。
+          采集数量、模型调用次数和相似度都不能替代人工评估。
         </div>
       </section>
 
-      <div className="alert alert-info">
-        当前覆盖 {formatNumber(stats.news_total)} 条已采集材料，最新原始发布时间为 {formatDate(stats.latest_published_at)}。
-        模型评估仍为 <strong>{analysis.evaluation_status}</strong>，Macro-F1 为 <strong>{analysis.macro_f1 ?? "未标注"}</strong>。
+      <div className="home-layout">
+        <section className="section home-latest">
+          <div className="section-header">
+            <div>
+              <h2>最新财经材料</h2>
+              <p>按原始发布时间排序，同时保留来源和原始链接。</p>
+            </div>
+            <Link href="/news" className="section-link">查看全部新闻</Link>
+          </div>
+          {latest.items.length ? (
+            <div className="news-list">
+              {latest.items.map((news) => <NewsCard key={news.news_id} news={news} />)}
+            </div>
+          ) : (
+            <EmptyState title="当前没有新闻材料" detail="请先检查采集服务和数据来源；系统不会生成新闻补齐页面。" />
+          )}
+        </section>
+
+        <aside className="section home-topics">
+          <div className="section-header">
+            <div>
+              <h2>主题与事件</h2>
+              <p>主题关联不等于事件关联。</p>
+            </div>
+            <Link href="/topics" className="section-link">全部主题</Link>
+          </div>
+          <div className="topic-grid">
+            {topics.slice(0, 6).map((topic) => (
+              <Link href={`/topics/${topic.topic_id}`} className="topic-card" key={topic.topic_id}>
+                <div className="topic-card-heading">
+                  <h3>{topic.canonical_name}</h3>
+                  <span className="topic-count">{topic.news_count}</span>
+                </div>
+                <p>条相关新闻，{topic.event_count} 个已复核事件</p>
+                <StatusBadge status={topic.event_count ? "confirmed" : "candidate"} />
+              </Link>
+            ))}
+          </div>
+        </aside>
       </div>
-
-      <section className="section">
-        <div className="section-header">
-          <div>
-            <h2>最新财经信息</h2>
-            <p>按原始发布时间排序，正文或可用摘要与来源同时展示。</p>
-          </div>
-          <Link href="/news" className="section-link">查看全部新闻 →</Link>
-        </div>
-        <div className="news-list">
-          {latest.items.map((news) => <NewsCard key={news.news_id} news={news} />)}
-        </div>
-      </section>
-
-      <section className="section">
-        <div className="section-header">
-          <div>
-            <h2>主题与事件</h2>
-            <p>主题数量只描述当前样本，不能解释为市场热度。</p>
-          </div>
-          <Link href="/topics" className="section-link">进入主题中心 →</Link>
-        </div>
-        <div className="topic-grid">
-          {topics.map((topic) => (
-            <Link href={`/topics/${topic.topic_id}`} className="topic-card" key={topic.topic_id}>
-              <h3>{topic.canonical_name}</h3>
-              <span className="topic-count">{topic.news_count}</span>
-              <p>条相关新闻 · {topic.event_count} 个已复核事件</p>
-              <StatusBadge status={topic.event_count ? "confirmed" : "candidate"} />
-            </Link>
-          ))}
-        </div>
-      </section>
     </>
   );
 }

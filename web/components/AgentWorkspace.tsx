@@ -78,7 +78,7 @@ export function AgentWorkspace() {
         <section className="answer-box">
           <div className="section-header">
             <div>
-              <span className="eyebrow">RESEARCH ANSWER</span>
+              <span className="eyebrow">证据回答</span>
               <h2>研究回答</h2>
             </div>
             <StatusBadge status={response.status} />

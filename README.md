@@ -13,7 +13,7 @@
 
 [产品能力](#产品能力) · [快速开始](#快速开始) · [技术架构](#技术架构) · [真实验收](#真实验收) · [文档](#文档)
 
-<img src="docs/screenshots/19-FinSight产品首页.png" alt="FinSight 财经信息首页" width="900">
+<img src="docs/screenshots/20-FinSight证据研究台.png" alt="FinSight 财经信息首页" width="900">
 
 </div>
 
@@ -68,7 +68,26 @@ npm ci
 
 Linux/macOS 使用 `.venv/bin/python`；Windows 使用 `.venv/Scripts/python.exe`。
 
-### 启动 API
+### 一键启动（推荐）
+
+完成克隆后，也可以跳过下面的手动安装，直接运行：
+
+```bash
+python scripts/start_finsight.py
+```
+
+启动器会准备独立 Python 环境和普通前端依赖，构建 Web，然后启动 API 与产品页面并打开浏览器。默认只监听 `127.0.0.1`，使用 SQLite 和文件索引；不会自动下载模型、调用付费 API 或停止已有服务。
+
+- Windows 可双击 `scripts/start_finsight.bat`。
+- Linux/macOS 可运行 `sh scripts/start_finsight.sh`。
+- `Ctrl+C` 会停止本次启动的 API 与 Web。
+- `--no-browser` 不打开浏览器，`--dev` 使用前端开发模式，`--skip-build` 复用已有生产构建。
+- `--smoke-test` 验证真实 API 与页面后自动停止，`--skip-install` 禁止自动安装依赖。
+- `--api-port` 与 `--web-port` 可更换端口；端口已占用时明确失败，不清理别人的进程。
+
+FinCUGE、EFDW、MinerU 和 PostgreSQL 仍按各自项目方式独立启动。未接入这些可选依赖时，页面展示真实的 `partial/missing` 状态，不生成替代数据。
+
+### 手动启动 API（可选）
 
 默认使用文件检索和 SQLite Repository，定时采集关闭：
 
@@ -198,7 +217,7 @@ FinCUGE 单 GPU     BGE CPU 独立子进程
 
 CI 实际运行：[GitHub Actions #47076337572](https://github.com/zhangyh066/finsight/actions/runs/47076337572)。
 
-后续性能与测试更新：后端 **269 项测试**，其中 27 项属性测试执行 540 个生成案例；前端动态 ID 测试执行 512 个生成案例。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
+后续性能与测试更新：后端 **288 项测试**，其中 27 项属性测试执行 540 个生成案例；前端动态 ID 测试执行 512 个生成案例。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
 
 详细证据见 [Scheduled 自动采集与刷新](docs/FinSight-Scheduled自动采集与刷新第二十三阶段.md)、[人工评估指南](docs/FinSight-人工评估闭环第十五阶段.md) 和 [事件评估口径](docs/FinSight-事件评估口径第十九阶段.md)。
 

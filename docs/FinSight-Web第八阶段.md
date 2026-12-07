@@ -91,10 +91,10 @@ npm run build
 ## 6. 启动
 
 ```bash
-cd /d/financial-intelligence-platform
+cd finsight
 ./.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8100
 
-cd /d/financial-intelligence-platform/web
+cd finsight/web
 npm install
 npm run typecheck
 npm run build
@@ -109,3 +109,32 @@ npm run start -- --hostname 127.0.0.1 --port 3000
 - 首页和详情展示真实覆盖，但不代表新闻数量等于市场热度、模型准确率或经营结论。
 - 主题别名与事件候选仍需人工评估；当前没有前端自动化覆盖率或人工 RAG 准确率。
 - 定时采集、每日简报、PostgreSQL/pgvector 迁移和完整人工验收仍是后续工作。
+
+
+## 8. 证据研究台界面与一键启动
+
+本轮参考 [frontend-design skill](https://github.com/anthropics/skills/tree/main/skills/frontend-design) 重新设计现有 Next.js 产品，不改变真实 API、证据约束和人工复核流程。界面使用墨绿导航、冷灰绿工作区和清晰的操作色，首页直接展示一条真实材料及其证据边界，不使用模拟数据、虚构实时状态或模板化指标英雄区。
+
+实际浏览器验收：
+
+- 首页显示 325 条真实新闻、939 次已完成模型任务、313 条新闻向量和 1 个已复核事件；索引需要更新时如实显示。
+- 新闻搜索「人工智能」返回 4 条真实记录；点击带冒号的新闻 ID 能打开详情，缺失的当前正文模型结果明确展示。
+- 事件中心保留候选与已复核事件的边界，双原文和人工表单可用；未自动提交任何人工决定。
+- Agent 对「最近有哪些新闻？」实际调用 `search_news`，返回 3 条带来源的材料和工具轨迹，没有调用外部 LLM。
+- 简报在指定日期没有材料时显示缺失，不生成替代政策或产业事件。
+- 人工评估显示 0 个有效标签和未计算指标，不自动生成金标。
+- 桌面 1440px 和移动 390px 均检查导航、文字、表单与数据区域；移动端导航可横向滚动，支持键盘焦点与减少动态效果。
+
+截图：[桌面证据研究台](screenshots/20-FinSight证据研究台.png)、[移动端首页](screenshots/21-FinSight移动端.png)。
+
+### 一键启动
+
+```bash
+python scripts/start_finsight.py
+```
+
+Windows 可双击 `scripts/start_finsight.bat`，Linux/macOS 可运行 `sh scripts/start_finsight.sh`。启动器只使用 Python 标准库完成启动管理，按需准备普通 Python/Node 依赖，构建前端，并启动 FastAPI 和 Next.js。默认只监听 `127.0.0.1`，不读取 `.env`，不自动下载模型或调用付费 API。
+
+支持 `--dev`、`--skip-build`、`--skip-install`、`--no-browser`、`--smoke-test`、`--api-port` 和 `--web-port`。端口冲突时不会停止已有进程；`Ctrl+C` 或冒烟测试结束会清理本次创建的子进程。
+
+真实验收结果：19 项启动生命周期测试通过；生产模式下 API 返回 200、健康状态为 `partial`、Web 返回 200。外部依赖未全部就绪不会被隐藏。冒烟测试与浏览器预览结束后，8100 和 3000 端口均已释放。

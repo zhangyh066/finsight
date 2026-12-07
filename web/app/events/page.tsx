@@ -28,7 +28,6 @@ export default async function EventsPage({ searchParams }: {
   return (
     <>
       <div className="page-title">
-        <span className="eyebrow">EVENT CENTER</span>
         <h1>财经事件中心</h1>
         <p>事件档案与候选关联分开呈现。语义相似只形成候选，确认或拒绝都需要原文复核。</p>
       </div>

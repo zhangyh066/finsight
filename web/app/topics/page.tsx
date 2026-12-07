@@ -9,7 +9,6 @@ export default async function TopicsPage() {
   return (
     <>
       <div className="page-title">
-        <span className="eyebrow">TOPIC CENTER</span>
         <h1>热点主题中心</h1>
         <p>主题来自版本化别名与原文命中。数量只描述当前采集样本，不表示市场热度。</p>
       </div>

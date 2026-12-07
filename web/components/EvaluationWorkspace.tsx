@@ -23,7 +23,7 @@ function ModelOutput({ record, task }: { record: EvaluationRecord; task: "emotio
   const output = record.model_outputs[task];
   return (
     <div className="model-output">
-      <span className="eyebrow">MODEL OUTPUT · 对照而非金标</span>
+      <span className="eyebrow">模型对照（不是人工标签）</span>
       <div className="model-answer">
         <strong>{output.answer ?? "无答案"}</strong>
         <StatusBadge status={output.decision ?? "missing"} />
@@ -235,7 +235,7 @@ export function EvaluationWorkspace({ initialItems, initialMetrics }: {
     <>
       <section className="metrics-panel">
         <div className="section-header">
-          <div><span className="eyebrow">REAL REVIEW METRICS</span><h2>当前人工评估指标</h2></div>
+          <div><span className="eyebrow">当前评审范围</span><h2>当前人工评估指标</h2></div>
           <StatusBadge status={metrics.evaluation_status} />
         </div>
         <div className="three-column">

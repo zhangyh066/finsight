@@ -16,7 +16,6 @@ export default async function NewsPage({ searchParams }: {
   return (
     <>
       <div className="page-title">
-        <span className="eyebrow">NEWS CENTER</span>
         <h1>财经新闻中心</h1>
         <p>搜索当前已采集材料，正文以 feed 摘要或必要片段为主，不代表完整正文。</p>
       </div>

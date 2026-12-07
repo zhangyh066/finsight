@@ -12,7 +12,15 @@ Next.js + React + TypeScript 的 FinSight 产品前端。页面只读取真实 F
 
 ## 启动
 
-先启动 FastAPI：
+推荐使用项目根目录的一键启动器，自动准备依赖、构建前端并同时启动 API 与 Web：
+
+```bash
+python scripts/start_finsight.py
+```
+
+Windows 可双击 `scripts/start_finsight.bat`，Linux/macOS 可运行 `sh scripts/start_finsight.sh`。`Ctrl+C` 停止本次启动的服务；`--no-browser` 不自动打开浏览器，`--smoke-test` 验证后自动停止。
+
+以下方式仅用于手动启动。先启动 FastAPI：
 
 ```bash
 cd finsight

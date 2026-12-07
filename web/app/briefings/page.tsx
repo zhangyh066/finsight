@@ -30,7 +30,6 @@ export default async function BriefingsPage({ searchParams }: {
   return (
     <>
       <div className="page-title">
-        <span className="eyebrow">DAILY EVIDENCE BRIEFING</span>
         <h1>今日财经简报</h1>
         <p>{briefing.briefing_date} · 由确定性模板生成，每项均保留真实证据，不使用外部 LLM。</p>
       </div>
