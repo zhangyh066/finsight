@@ -178,7 +178,7 @@ FinCUGE 单 GPU     BGE CPU 独立子进程
 | 检索 | BAAI/bge-small-zh-v1.5、CPU、RRF、pgvector |
 | 数据 | SQLite、PostgreSQL、版本化 JSON/JSONB、历史修订 |
 | 调度 | APScheduler、非重入锁、失败状态持久化 |
-| 测试 | pytest、临时目录、Fake Adapter、真实只读验收、GitHub Actions |
+| 测试 | pytest、Hypothesis 属性测试、Node 生成案例、真实只读验收、GitHub Actions |
 
 ## 真实验收
 
@@ -198,6 +198,8 @@ FinCUGE 单 GPU     BGE CPU 独立子进程
 
 CI 实际运行：[GitHub Actions #47076337572](https://github.com/zhangyh066/finsight/actions/runs/47076337572)。
 
+后续性能与测试更新：后端 **269 项测试**，其中 27 项属性测试执行 540 个生成案例；前端动态 ID 测试执行 512 个生成案例。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
+
 详细证据见 [Scheduled 自动采集与刷新](docs/FinSight-Scheduled自动采集与刷新第二十三阶段.md)、[人工评估指南](docs/FinSight-人工评估闭环第十五阶段.md) 和 [事件评估口径](docs/FinSight-事件评估口径第十九阶段.md)。
 
 ## 测试与发布质量
@@ -209,6 +211,7 @@ PYTHONDONTWRITEBYTECODE=1 ./.venv/Scripts/python.exe -m pytest -q -p no:cachepro
 
 cd web
 npm run typecheck
+npm test
 npm run build
 npm audit --omit=dev
 ```

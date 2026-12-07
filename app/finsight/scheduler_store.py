@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import sqlite3
 import threading
-from contextlib import contextmanager
 from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
+from app.finsight.persistence import SQLiteConnection, decode_model, postgres_write
 from app.finsight.models import SchedulerRunResult
 from app.finsight.pgvector_store import PgVectorNewsStore
 
@@ -20,7 +19,7 @@ CREATE TABLE IF NOT EXISTS scheduler_state (
 """
 
 
-class SchedulerRepository:
+class SchedulerRepository(SQLiteConnection):
     backend = "sqlite"
 
     def __init__(self, database_path: Path):
@@ -29,20 +28,6 @@ class SchedulerRepository:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as connection:
             connection.executescript(SCHEMA)
-
-    @contextmanager
-    def _connection(self):
-        connection = sqlite3.connect(self.database_path, timeout=5)
-        try:
-            connection.execute("PRAGMA busy_timeout=5000")
-            connection.execute("PRAGMA journal_mode=WAL")
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
     def begin(self, run: SchedulerRunResult) -> None:
         with self._lock, self._connection() as connection:
@@ -79,24 +64,22 @@ class PostgresSchedulerRepository:
         self.postgres.initialize()
 
     def begin(self, run: SchedulerRunResult) -> None:
-        with self.postgres.connection_factory() as connection:
-            with connection.transaction():
-                connection.execute(
-                    "INSERT INTO scheduler_state (singleton,run_count,last_run_json) VALUES (1,1,%s) "
-                    "ON CONFLICT(singleton) DO UPDATE SET run_count=scheduler_state.run_count+1,"
-                    "last_run_json=excluded.last_run_json",
-                    (Jsonb(run.model_dump(mode="json")),),
-                )
+        with postgres_write(self.postgres) as connection:
+            connection.execute(
+                "INSERT INTO scheduler_state (singleton,run_count,last_run_json) VALUES (1,1,%s) "
+                "ON CONFLICT(singleton) DO UPDATE SET run_count=scheduler_state.run_count+1,"
+                "last_run_json=excluded.last_run_json",
+                (Jsonb(run.model_dump(mode="json")),),
+            )
 
     def finish(self, run: SchedulerRunResult) -> SchedulerRunResult:
-        with self.postgres.connection_factory() as connection:
-            with connection.transaction():
-                cursor = connection.execute(
-                    "UPDATE scheduler_state SET last_run_json=%s WHERE singleton=1",
-                    (Jsonb(run.model_dump(mode="json")),),
-                )
-                if cursor.rowcount != 1:
-                    raise RuntimeError("调度状态尚未初始化，不能完成批次")
+        with postgres_write(self.postgres) as connection:
+            cursor = connection.execute(
+                "UPDATE scheduler_state SET last_run_json=%s WHERE singleton=1",
+                (Jsonb(run.model_dump(mode="json")),),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("调度状态尚未初始化，不能完成批次")
         return run
 
     def snapshot(self) -> tuple[int, SchedulerRunResult | None]:
@@ -108,9 +91,5 @@ class PostgresSchedulerRepository:
             return 0, None
         if row[1] is None:
             return row[0], None
-        last_run = (
-            SchedulerRunResult.model_validate_json(row[1])
-            if isinstance(row[1], str)
-            else SchedulerRunResult.model_validate(row[1])
-        )
+        last_run = decode_model(SchedulerRunResult, row[1])
         return row[0], last_run

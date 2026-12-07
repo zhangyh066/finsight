@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from app.config import settings
+from app.finsight.persistence import postgres_write
 from app.finsight.pgvector_store import PgVectorNewsStore
 from app.finsight.retrieval import BgeNewsRetrieval
 from app.finsight.store import SQLiteFinSightStore
@@ -37,45 +38,11 @@ def main():
     postgres = PgVectorNewsStore(dsn)
     postgres.initialize()
     model_name = "BAAI/bge-small-zh-v1.5"
-    with postgres.connection_factory() as connection:
-        with connection.transaction():
-            for news_id in news_ids:
-                record = record_by_id[news_id]
-                embedding = matrix[news_ids.index(news_id)].tolist()
-                connection.execute(
-                    "INSERT INTO news (news_id,canonical_url,source_id,feed_id,title,content,published_at,"
-                    "published_at_precision,collected_at,content_hash,content_scope,processing_status,"
-                    "duplicate_of,record_json) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-                    "ON CONFLICT(canonical_url) DO UPDATE SET source_id=excluded.source_id,"
-                    "feed_id=excluded.feed_id,title=excluded.title,content=excluded.content,"
-                    "published_at=excluded.published_at,published_at_precision=excluded.published_at_precision,"
-                    "collected_at=excluded.collected_at,content_hash=excluded.content_hash,"
-                    "content_scope=excluded.content_scope,processing_status=excluded.processing_status,"
-                    "duplicate_of=excluded.duplicate_of,record_json=excluded.record_json",
-                    (
-                        record.news_id, record.canonical_url, record.source_id, record.feed_id,
-                        record.title, record.content, record.published_at, record.published_at_precision,
-                        record.collected_at, record.content_hash, record.content_scope,
-                        record.processing_status, record.duplicate_of,
-                        json.dumps(record.model_dump(mode="json"), ensure_ascii=False),
-                    ),
-                )
-                connection.execute(
-                    "INSERT INTO news_embeddings (news_id,input_hash,embedding,model_name,manifest_hash,dimensions) "
-                    "VALUES (%s,%s,%s::vector,%s,%s,%s) ON CONFLICT(news_id) DO UPDATE SET "
-                    "input_hash=excluded.input_hash,embedding=excluded.embedding,model_name=excluded.model_name,"
-                    "manifest_hash=excluded.manifest_hash,dimensions=excluded.dimensions",
-                    (
-                        news_id, record.content_hash,
-                        "[" + ",".join(f"{float(value):.9g}" for value in embedding) + "]",
-                        model_name, manifest, matrix.shape[1],
-                    ),
-                )
-            connection.execute(
-                "INSERT INTO index_metadata (id,manifest_hash,n_documents,dimensions,model_name) "
-                "VALUES (1,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET manifest_hash=excluded.manifest_hash,"
-                "n_documents=excluded.n_documents,dimensions=excluded.dimensions,model_name=excluded.model_name",
-                (manifest, len(records), matrix.shape[1], model_name),
+    with postgres_write(postgres) as connection:
+        for news_id, embedding in zip(news_ids, matrix):
+            postgres.upsert(
+                record_by_id[news_id], embedding.tolist(), manifest, model_name,
+                connection=connection, document_count=len(records),
             )
     verification = postgres.verify(manifest, news_ids[0])
     print(json.dumps({

@@ -79,6 +79,34 @@ def test_build_is_idempotent_and_trend_counts_distinct_news(tmp_path):
     assert trend == {"2026-11-20": 1, "2026-11-27": 2}
 
 
+def test_topic_build_falls_back_per_record_when_batch_fails(tmp_path):
+    assignments = []
+
+    class Repository:
+        def save_assignments(self, items):
+            raise RuntimeError("batch failed")
+
+        def save_assignment(self, item):
+            assignments.append(item)
+            return False
+
+        def start_run(self, run):
+            return None
+
+        def finish_run(self, run):
+            return run
+
+    from app.finsight.topics import extract_topics
+    records = records_fixture()
+    expected = sum(len(extract_topics(record)) for record in records)
+    run = FinSightTopicService(Repository(), None).build(records)
+    assert run.status == "available"
+    assert run.new_assignment_count == 0
+    assert run.existing_assignment_count == expected
+    assert len(assignments) == expected
+    assert run.errors == []
+
+
 def test_related_events_only_from_reviewed_members(tmp_path):
     records = records_fixture()
     service = make_service(tmp_path, records)

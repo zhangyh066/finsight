@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 import threading
-from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from app.finsight.persistence import SQLiteConnection
 from app.finsight.models import (
     AnalysisResult,
     AnalysisRun,
@@ -80,29 +79,13 @@ CREATE INDEX IF NOT EXISTS idx_finsight_analysis_runs_started ON analysis_runs(s
 """
 
 
-class SQLiteFinSightStore:
+class SQLiteFinSightStore(SQLiteConnection):
     def __init__(self, database_path: Path):
         self.database_path = Path(database_path)
         self._lock = threading.RLock()
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as connection:
             connection.executescript(SCHEMA)
-
-    @contextmanager
-    def _connection(self):
-        connection = sqlite3.connect(self.database_path, timeout=5)
-        connection.row_factory = sqlite3.Row
-        try:
-            connection.execute("PRAGMA foreign_keys=ON")
-            connection.execute("PRAGMA busy_timeout=5000")
-            connection.execute("PRAGMA journal_mode=WAL")
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
     def upsert(self, record: NewsItem) -> str:
         with self._lock, self._connection() as connection:

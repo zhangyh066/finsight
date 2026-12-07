@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-import sqlite3
-from contextlib import contextmanager
 
 from psycopg.types.json import Jsonb
 
+from app.finsight.persistence import SQLiteConnection, decode_json, decode_model, postgres_write
 from app.finsight.models import AgentResponse, AgentToolTrace
 from app.finsight.pgvector_store import PgVectorNewsStore
 
@@ -32,29 +31,14 @@ CREATE TABLE IF NOT EXISTS agent_tool_logs (
 """
 
 
-class AgentRepository:
+class AgentRepository(SQLiteConnection):
     backend = "sqlite"
 
     def __init__(self, news_store):
         self.news = news_store
+        self.database_path = news_store.database_path
         with self._connection() as connection:
             connection.executescript(SCHEMA)
-
-    @contextmanager
-    def _connection(self):
-        connection = sqlite3.connect(self.news.database_path, timeout=5)
-        connection.row_factory = sqlite3.Row
-        try:
-            connection.execute("PRAGMA foreign_keys=ON")
-            connection.execute("PRAGMA busy_timeout=5000")
-            connection.execute("PRAGMA journal_mode=WAL")
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
     def start(self, session_id: str, question: str, created_at) -> None:
         with self._connection() as connection:
@@ -125,41 +109,34 @@ class PostgresAgentRepository:
         self.postgres = PgVectorNewsStore(dsn, connection_factory)
         self.postgres.initialize()
 
-    @staticmethod
-    def _json_value(value):
-        return json.loads(value) if isinstance(value, str) else value
-
     def start(self, session_id: str, question: str, created_at) -> None:
-        with self.postgres.connection_factory() as connection:
-            with connection.transaction():
-                connection.execute(
-                    "INSERT INTO agent_sessions (session_id,question,created_at,status,record_json) "
-                    "VALUES (%s,%s,%s,%s,%s)",
-                    (session_id, question, created_at, "running", Jsonb({})),
-                )
+        with postgres_write(self.postgres) as connection:
+            connection.execute(
+                "INSERT INTO agent_sessions (session_id,question,created_at,status,record_json) "
+                "VALUES (%s,%s,%s,%s,%s)",
+                (session_id, question, created_at, "running", Jsonb({})),
+            )
 
     def log(self, session_id: str, sequence: int, trace: AgentToolTrace) -> None:
-        with self.postgres.connection_factory() as connection:
-            with connection.transaction():
-                connection.execute(
-                    "INSERT INTO agent_tool_logs "
-                    "(session_id,sequence,tool,arguments_json,status,latency_ms,result_ids_json,error) "
-                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (
-                        session_id, sequence, trace.tool, Jsonb(trace.arguments), trace.status,
-                        trace.latency_ms, Jsonb(trace.result_ids), trace.error,
-                    ),
-                )
+        with postgres_write(self.postgres) as connection:
+            connection.execute(
+                "INSERT INTO agent_tool_logs "
+                "(session_id,sequence,tool,arguments_json,status,latency_ms,result_ids_json,error) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                (
+                    session_id, sequence, trace.tool, Jsonb(trace.arguments), trace.status,
+                    trace.latency_ms, Jsonb(trace.result_ids), trace.error,
+                ),
+            )
 
     def finish(self, response: AgentResponse) -> AgentResponse:
-        with self.postgres.connection_factory() as connection:
-            with connection.transaction():
-                cursor = connection.execute(
-                    "UPDATE agent_sessions SET status=%s,record_json=%s WHERE session_id=%s",
-                    (response.status, Jsonb(response.model_dump(mode="json")), response.session_id),
-                )
-                if cursor.rowcount != 1:
-                    raise RuntimeError("Agent 会话尚未初始化，不能完成")
+        with postgres_write(self.postgres) as connection:
+            cursor = connection.execute(
+                "UPDATE agent_sessions SET status=%s,record_json=%s WHERE session_id=%s",
+                (response.status, Jsonb(response.model_dump(mode="json")), response.session_id),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("Agent 会话尚未初始化，不能完成")
         return response
 
     def get(self, session_id: str) -> AgentResponse | None:
@@ -169,7 +146,7 @@ class PostgresAgentRepository:
             ).fetchone()
         if row is None or row[0] == "{}" or row[0] == {}:
             return None
-        return AgentResponse.model_validate_json(row[0]) if isinstance(row[0], str) else AgentResponse.model_validate(row[0])
+        return decode_model(AgentResponse, row[0])
 
     def list(self, limit=20) -> list[AgentResponse]:
         with self.postgres.connection_factory() as connection:
@@ -178,11 +155,7 @@ class PostgresAgentRepository:
                 "ORDER BY created_at DESC,session_id LIMIT %s",
                 (limit,),
             ).fetchall()
-        return [
-            AgentResponse.model_validate_json(row[0]) if isinstance(row[0], str)
-            else AgentResponse.model_validate(row[0])
-            for row in rows
-        ]
+        return [decode_model(AgentResponse, row[0]) for row in rows]
 
     def tool_logs(self, session_id: str) -> list[AgentToolTrace]:
         with self.postgres.connection_factory() as connection:
@@ -193,9 +166,9 @@ class PostgresAgentRepository:
             ).fetchall()
         return [AgentToolTrace(
             tool=row[0],
-            arguments=self._json_value(row[1]),
+            arguments=decode_json(row[1]),
             status=row[2],
             latency_ms=row[3],
-            result_ids=self._json_value(row[4]),
+            result_ids=decode_json(row[4]),
             error=row[5],
         ) for row in rows]

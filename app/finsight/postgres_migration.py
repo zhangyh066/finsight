@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.finsight.persistence import decode_json, postgres_write
 from app.finsight.postgres_business import IDENTITY_TABLES, TABLE_SPECS, TableSpec
 from app.finsight.pgvector_store import PgVectorNewsStore
 
@@ -137,10 +138,7 @@ class PostgresBusinessMigration:
             return
         source = source_rows[0]
         source_payload = json.loads(source["last_run_json"]) if source["last_run_json"] else {}
-        target_payload = (
-            json.loads(target[1]) if isinstance(target[1], str)
-            else target[1] or {}
-        )
+        target_payload = decode_json(target[1]) or {}
         if target[0] >= source["run_count"] and target_payload.get("run_id") != source_payload.get("run_id"):
             raise RuntimeError(
                 "PostgreSQL 调度状态较新或已分叉，禁止用 SQLite 覆盖；"
@@ -164,7 +162,7 @@ class PostgresBusinessMigration:
             if target is None:
                 continue
             source_payload = json.loads(source["record_json"])
-            target_payload = json.loads(target[2]) if isinstance(target[2], str) else target[2]
+            target_payload = decode_json(target[2])
             target_generated = target[1] if isinstance(target[1], datetime) else datetime.fromisoformat(target[1])
             source_generated = datetime.fromisoformat(source["generated_at"])
             if target_generated > source_generated and target_payload != source_payload:
@@ -190,7 +188,7 @@ class PostgresBusinessMigration:
             if target is None:
                 continue
             source_payload = json.loads(source["record_json"])
-            target_payload = json.loads(target[1]) if isinstance(target[1], str) else target[1]
+            target_payload = decode_json(target[1])
             if source_payload != target_payload:
                 raise RuntimeError(
                     "PostgreSQL Agent 会话或工具日志已分叉，禁止用 SQLite 覆盖；"
@@ -221,7 +219,7 @@ class PostgresBusinessMigration:
             if target is None:
                 continue
             source_payload = json.loads(source["definition_json"])
-            target_payload = json.loads(target[1]) if isinstance(target[1], str) else target[1]
+            target_payload = decode_json(target[1])
             if source_payload != target_payload:
                 raise RuntimeError(
                     "PostgreSQL 主题定义、关联或构建批次已分叉，禁止用 SQLite 覆盖；"
@@ -254,7 +252,7 @@ class PostgresBusinessMigration:
             if target is None:
                 continue
             source_payload = json.loads(source["record_json"])
-            target_payload = json.loads(target[1]) if isinstance(target[1], str) else target[1]
+            target_payload = decode_json(target[1])
             if source_payload != target_payload:
                 raise RuntimeError(
                     "PostgreSQL 主题定义、关联或构建批次已分叉，禁止用 SQLite 覆盖；"
@@ -264,31 +262,30 @@ class PostgresBusinessMigration:
     def migrate(self):
         source_tables, rows_by_table = self._read_source()
         self.postgres.initialize()
-        with self.postgres.connection_factory() as connection:
-            with connection.transaction():
-                if "scheduler_state" not in self.skip_tables:
-                    self._guard_scheduler_state(connection, rows_by_table["scheduler_state"])
-                if "briefings" not in self.skip_tables:
-                    self._guard_briefings(connection, rows_by_table["briefings"])
-                if "agent_sessions" not in self.skip_tables and "agent_tool_logs" not in self.skip_tables:
-                    self._guard_agent_state(
-                        connection,
-                        rows_by_table["agent_sessions"],
-                        rows_by_table["agent_tool_logs"],
-                    )
-                if all(name not in self.skip_tables for name in ("topics", "news_topics", "topic_runs")):
-                    self._guard_topics(
-                        connection,
-                        rows_by_table["topics"],
-                        rows_by_table["news_topics"],
-                        rows_by_table["topic_runs"],
-                    )
-                reports = {}
-                for spec in self.table_specs:
-                    rows = rows_by_table[spec.name]
-                    self._insert(connection, spec, rows)
-                    reports[spec.name] = self._verify(connection, spec, rows)
-                    reports[spec.name]["source_table_present"] = spec.name in source_tables
+        with postgres_write(self.postgres) as connection:
+            if "scheduler_state" not in self.skip_tables:
+                self._guard_scheduler_state(connection, rows_by_table["scheduler_state"])
+            if "briefings" not in self.skip_tables:
+                self._guard_briefings(connection, rows_by_table["briefings"])
+            if "agent_sessions" not in self.skip_tables and "agent_tool_logs" not in self.skip_tables:
+                self._guard_agent_state(
+                    connection,
+                    rows_by_table["agent_sessions"],
+                    rows_by_table["agent_tool_logs"],
+                )
+            if all(name not in self.skip_tables for name in ("topics", "news_topics", "topic_runs")):
+                self._guard_topics(
+                    connection,
+                    rows_by_table["topics"],
+                    rows_by_table["news_topics"],
+                    rows_by_table["topic_runs"],
+                )
+            reports = {}
+            for spec in self.table_specs:
+                rows = rows_by_table[spec.name]
+                self._insert(connection, spec, rows)
+                reports[spec.name] = self._verify(connection, spec, rows)
+                reports[spec.name]["source_table_present"] = spec.name in source_tables
         limitations = [
             "仅迁移 finsight.db；旧 platform.db 企业材料库不在本次范围。",
             "除明确切换的 Repository 外，API 业务运行时仍使用 SQLite。",

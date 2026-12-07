@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from functools import lru_cache
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -16,6 +17,7 @@ class TopicError(RuntimeError):
         self.code = code
 
 
+@lru_cache(maxsize=256)
 def _alias_pattern(alias):
     return re.compile(r"(?<![A-Za-z0-9])" + re.escape(alias) + r"(?![A-Za-z0-9])", re.IGNORECASE)
 
@@ -55,6 +57,12 @@ class FinSightTopicService:
         self.events = events
 
     def build(self, records) -> TopicBuildRun:
+        if hasattr(self.repository, "session"):
+            with self.repository.session():
+                return self._build(records)
+        return self._build(records)
+
+    def _build(self, records) -> TopicBuildRun:
         run = TopicBuildRun(
             run_id=uuid4().hex,
             started_at=utc_now(),
@@ -68,15 +76,37 @@ class FinSightTopicService:
         self.repository.start_run(run)
         new = existing = 0
         errors = []
+        grouped = []
         for record in records:
             try:
-                for assignment in extract_topics(record):
-                    if self.repository.save_assignment(assignment):
-                        new += 1
-                    else:
-                        existing += 1
+                grouped.append((record, extract_topics(record)))
             except Exception as exc:
                 errors.append(f"{record.news_id}: {type(exc).__name__}")
+        if hasattr(self.repository, "save_assignments"):
+            assignments = [assignment for _, items in grouped for assignment in items]
+            try:
+                new, existing = self.repository.save_assignments(assignments)
+            except Exception:
+                new = existing = 0
+                for record, items in grouped:
+                    try:
+                        for assignment in items:
+                            if self.repository.save_assignment(assignment):
+                                new += 1
+                            else:
+                                existing += 1
+                    except Exception as exc:
+                        errors.append(f"{record.news_id}: {type(exc).__name__}")
+        else:
+            for record, items in grouped:
+                try:
+                    for assignment in items:
+                        if self.repository.save_assignment(assignment):
+                            new += 1
+                        else:
+                            existing += 1
+                except Exception as exc:
+                    errors.append(f"{record.news_id}: {type(exc).__name__}")
         return self.repository.finish_run(run.model_copy(update={
             "finished_at": utc_now(),
             "status": "partial" if errors else "available",

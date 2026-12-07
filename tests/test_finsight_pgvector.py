@@ -111,6 +111,37 @@ def test_pgvector_store_uses_vector_operator_with_parameters(tmp_path):
     assert parameters[1] == "stats_zxfb"
 
 
+def test_pgvector_upsert_reuses_caller_transaction_and_document_count():
+    calls = []
+
+    class Connection:
+        def __init__(self):
+            self.transactions = 0
+
+        @contextmanager
+        def transaction(self):
+            self.transactions += 1
+            yield self
+
+        def execute(self, sql, parameters=None):
+            calls.append((sql, parameters))
+
+    connection = Connection()
+    store = PgVectorNewsStore(
+        "postgresql://unused",
+        connection_factory=lambda: pytest.fail("不应另开数据库连接"),
+    )
+    store.upsert(
+        make_news("a", "人工智能制造", "人工智能产业动态"),
+        [1.0, 0.0], "b" * 64, "fixture-bge",
+        connection=connection, document_count=1,
+    )
+    assert connection.transactions == 1
+    assert len(calls) == 4
+    metadata = next(parameters for sql, parameters in calls if sql.startswith("UPDATE index_metadata"))
+    assert metadata == ("b" * 64, 1, 2, "fixture-bge")
+
+
 def test_pgvector_stale_index_is_rejected():
     record = make_news("a", "人工智能制造", "人工智能产业动态")
     store = FakeStore([row(record, 0.8)], current=False)

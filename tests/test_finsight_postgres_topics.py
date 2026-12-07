@@ -53,8 +53,12 @@ class Connection:
         self.calls = []
         self.insert_results = [1, 0]
         self.runs = {}
+        self.transactions = 0
+        self.entered = False
+        self.existing_keys = set()
 
     def __enter__(self):
+        self.entered = True
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -62,11 +66,16 @@ class Connection:
 
     @contextmanager
     def transaction(self):
+        self.transactions += 1
         yield self
 
     def execute(self, sql, parameters=None):
         self.calls.append((sql, parameters))
+        if sql.startswith("SELECT news_id,topic_id,input_hash,match_version FROM news_topics WHERE"):
+            return Result([tuple(row) for row in self.existing_keys])
         if sql.startswith("INSERT INTO news_topics"):
+            if "jsonb_to_recordset" in sql:
+                return Result(rowcount=sum(self.insert_results))
             return Result(rowcount=self.insert_results.pop(0))
         if sql.startswith("SELECT COUNT(DISTINCT nt.news_id)"):
             return Result([(3,)])
@@ -154,3 +163,75 @@ def test_topic_run_lifecycle(tmp_path):
     repository.finish_run(finished)
     assert repository.list_runs()[0].status == "available"
     assert repository.list_runs()[0].finished_at == finished.finished_at
+
+
+def test_save_assignments_batches_duplicates_in_one_transaction(tmp_path):
+    record = make_news()
+    connection = Connection(record)
+    connection.insert_results = [1, 1, 0]
+    repository = PostgresTopicRepository(
+        SQLiteFinSightStore(tmp_path / "finsight.db"),
+        TOPIC_DEFINITIONS,
+        "postgresql://unused",
+        lambda: connection,
+    )
+    before = connection.transactions
+    first = assignment(record)
+    connection.existing_keys.add((
+        first.news_id, first.topic_id, first.input_hash, first.match_version,
+    ))
+    second = first.model_copy(update={"topic_id": "semiconductor"})
+    third = first.model_copy(update={"topic_id": "macro_economy"})
+    new, existing = repository.save_assignments([first, second, third])
+    assert (new, existing) == (2, 1)
+    assert connection.transactions == before + 1
+
+
+def test_session_reuses_one_connection_with_separate_transactions(tmp_path):
+    record = make_news()
+    connections = []
+
+    def connection_factory():
+        connection = Connection(record)
+        connections.append(connection)
+        return connection
+
+    repository = PostgresTopicRepository(
+        SQLiteFinSightStore(tmp_path / "finsight.db"),
+        TOPIC_DEFINITIONS,
+        "postgresql://unused",
+        connection_factory,
+    )
+    run = TopicBuildRun(
+        run_id="topic-run:session",
+        started_at=NOW,
+        status="running",
+        match_version="topic-alias-v1",
+        limitations=[],
+    )
+    before_connections = len(connections)
+    with repository.session():
+        before = connections[-1].transactions
+        repository.start_run(run)
+        assert repository.save_assignments([assignment(record)]) == (1, 0)
+        repository.finish_run(run.model_copy(update={
+            "finished_at": NOW + timedelta(seconds=1), "status": "available",
+        }))
+    assert len(connections) == before_connections + 1
+    assert connections[-1].transactions == before + 3
+    repository.summary(TOPIC_DEFINITIONS[0])
+    assert len(connections) == before_connections + 2
+
+
+def test_save_assignments_empty_batch_does_not_open_connection(tmp_path):
+    record = make_news()
+    connection = Connection(record)
+    repository = PostgresTopicRepository(
+        SQLiteFinSightStore(tmp_path / "finsight.db"),
+        TOPIC_DEFINITIONS,
+        "postgresql://unused",
+        lambda: connection,
+    )
+    connection.entered = False
+    assert repository.save_assignments([]) == (0, 0)
+    assert connection.entered is False

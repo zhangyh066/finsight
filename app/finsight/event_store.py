@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-import sqlite3
-from contextlib import contextmanager
 from datetime import datetime
 from uuid import uuid4
 
+from app.finsight.persistence import SQLiteConnection
 from app.finsight.models import (
     CandidateRun,
     EventCandidate,
@@ -78,28 +77,13 @@ class EventError(RuntimeError):
         self.code = code
 
 
-class EventRepository:
+class EventRepository(SQLiteConnection):
     def __init__(self, news_store):
         self.news = news_store
+        self.database_path = news_store.database_path
         self._lock = news_store._lock
         with self._connection() as connection:
             connection.executescript(SCHEMA)
-
-    @contextmanager
-    def _connection(self):
-        connection = sqlite3.connect(self.news.database_path, timeout=5)
-        connection.row_factory = sqlite3.Row
-        try:
-            connection.execute("PRAGMA foreign_keys=ON")
-            connection.execute("PRAGMA busy_timeout=5000")
-            connection.execute("PRAGMA journal_mode=WAL")
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
     def save_candidate(self, candidate: EventCandidate) -> bool:
         with self._lock, self._connection() as connection:

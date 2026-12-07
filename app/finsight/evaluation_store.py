@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 import threading
-from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+from app.finsight.persistence import SQLiteConnection
 from app.finsight.models import EvaluationRecord
 
 
@@ -30,29 +29,13 @@ CREATE TABLE IF NOT EXISTS evaluation_current (
 """
 
 
-class EvaluationRepository:
+class EvaluationRepository(SQLiteConnection):
     def __init__(self, database_path: Path):
         self.database_path = Path(database_path)
         self._lock = threading.RLock()
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as connection:
             connection.executescript(SCHEMA)
-
-    @contextmanager
-    def _connection(self):
-        connection = sqlite3.connect(self.database_path, timeout=5)
-        connection.row_factory = sqlite3.Row
-        try:
-            connection.execute("PRAGMA foreign_keys=ON")
-            connection.execute("PRAGMA busy_timeout=5000")
-            connection.execute("PRAGMA journal_mode=WAL")
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
     def save(self, record: EvaluationRecord) -> EvaluationRecord:
         if record.review.reviewed_at is None or record.review.reviewer is None:

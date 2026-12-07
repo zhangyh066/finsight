@@ -3,6 +3,7 @@ import json
 import psycopg
 from psycopg.types.json import Jsonb
 
+from app.finsight.persistence import postgres_write
 from app.finsight.postgres_business import BUSINESS_SCHEMA
 
 
@@ -59,56 +60,54 @@ class PgVectorNewsStore:
                 connection.execute(SCHEMA)
             connection.execute(BUSINESS_SCHEMA)
 
-    def upsert(self, record, embedding, manifest_hash, model_name):
-        with self.connection_factory() as connection:
-            with connection.transaction():
-                connection.execute(
-                    "INSERT INTO news (news_id,canonical_url,source_id,feed_id,title,content,published_at,"
-                    "published_at_precision,collected_at,content_hash,content_scope,processing_status,"
-                    "duplicate_of,record_json) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-                    "ON CONFLICT(canonical_url) DO UPDATE SET source_id=excluded.source_id,"
-                    "feed_id=excluded.feed_id,title=excluded.title,content=excluded.content,"
-                    "published_at=excluded.published_at,published_at_precision=excluded.published_at_precision,"
-                    "collected_at=excluded.collected_at,content_hash=excluded.content_hash,"
-                    "content_scope=excluded.content_scope,processing_status=excluded.processing_status,"
-                    "duplicate_of=excluded.duplicate_of,record_json=excluded.record_json",
-                    (
-                        record.news_id, record.canonical_url, record.source_id, record.feed_id,
-                        record.title, record.content, record.published_at, record.published_at_precision,
-                        record.collected_at, record.content_hash, record.content_scope,
-                        record.processing_status, record.duplicate_of,
-                        Jsonb(record.model_dump(mode="json")),
-                    ),
-                )
-                connection.execute(
-                    "INSERT INTO news_embeddings (news_id,input_hash,embedding,model_name,manifest_hash,dimensions) "
-                    "VALUES (%s,%s,%s::vector,%s,%s,%s) ON CONFLICT(news_id) DO UPDATE SET "
-                    "input_hash=excluded.input_hash,embedding=excluded.embedding,model_name=excluded.model_name,"
-                    "manifest_hash=excluded.manifest_hash,dimensions=excluded.dimensions",
-                    (
-                        record.news_id, record.content_hash,
-                        "[" + ",".join(f"{float(value):.9g}" for value in embedding) + "]",
-                        model_name, manifest_hash, len(embedding),
-                    ),
-                )
-                connection.execute(
-                    "INSERT INTO index_metadata (id,manifest_hash,n_documents,dimensions,model_name) "
-                    "SELECT 1,%s,%s,%s,%s WHERE NOT EXISTS (SELECT 1 FROM index_metadata WHERE id=1) "
-                    "ON CONFLICT(id) DO NOTHING",
-                    (manifest_hash, 0, len(embedding), model_name),
-                )
-                connection.execute(
-                    "UPDATE index_metadata SET manifest_hash=%s,n_documents=%s,dimensions=%s,model_name=%s WHERE id=1",
-                    (manifest_hash, 0, len(embedding), model_name),
-                )
+    def upsert(self, record, embedding, manifest_hash, model_name, connection=None, document_count=0):
+        with postgres_write(self, connection) as connection:
+            connection.execute(
+                "INSERT INTO news (news_id,canonical_url,source_id,feed_id,title,content,published_at,"
+                "published_at_precision,collected_at,content_hash,content_scope,processing_status,"
+                "duplicate_of,record_json) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT(canonical_url) DO UPDATE SET source_id=excluded.source_id,"
+                "feed_id=excluded.feed_id,title=excluded.title,content=excluded.content,"
+                "published_at=excluded.published_at,published_at_precision=excluded.published_at_precision,"
+                "collected_at=excluded.collected_at,content_hash=excluded.content_hash,"
+                "content_scope=excluded.content_scope,processing_status=excluded.processing_status,"
+                "duplicate_of=excluded.duplicate_of,record_json=excluded.record_json",
+                (
+                    record.news_id, record.canonical_url, record.source_id, record.feed_id,
+                    record.title, record.content, record.published_at, record.published_at_precision,
+                    record.collected_at, record.content_hash, record.content_scope,
+                    record.processing_status, record.duplicate_of,
+                    Jsonb(record.model_dump(mode="json")),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO news_embeddings (news_id,input_hash,embedding,model_name,manifest_hash,dimensions) "
+                "VALUES (%s,%s,%s::vector,%s,%s,%s) ON CONFLICT(news_id) DO UPDATE SET "
+                "input_hash=excluded.input_hash,embedding=excluded.embedding,model_name=excluded.model_name,"
+                "manifest_hash=excluded.manifest_hash,dimensions=excluded.dimensions",
+                (
+                    record.news_id, record.content_hash,
+                    "[" + ",".join(f"{float(value):.9g}" for value in embedding) + "]",
+                    model_name, manifest_hash, len(embedding),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO index_metadata (id,manifest_hash,n_documents,dimensions,model_name) "
+                "SELECT 1,%s,%s,%s,%s WHERE NOT EXISTS (SELECT 1 FROM index_metadata WHERE id=1) "
+                "ON CONFLICT(id) DO NOTHING",
+                (manifest_hash, document_count, len(embedding), model_name),
+            )
+            connection.execute(
+                "UPDATE index_metadata SET manifest_hash=%s,n_documents=%s,dimensions=%s,model_name=%s WHERE id=1",
+                (manifest_hash, document_count, len(embedding), model_name),
+            )
 
     def set_document_count(self, count, model_name, manifest_hash):
-        with self.connection_factory() as connection:
-            with connection.transaction():
-                connection.execute(
-                    "UPDATE index_metadata SET n_documents=%s,model_name=%s,manifest_hash=%s WHERE id=1",
-                    (count, model_name, manifest_hash),
-                )
+        with postgres_write(self) as connection:
+            connection.execute(
+                "UPDATE index_metadata SET n_documents=%s,model_name=%s,manifest_hash=%s WHERE id=1",
+                (count, model_name, manifest_hash),
+            )
 
     def status(self, expected_manifest):
         with self.connection_factory() as connection:

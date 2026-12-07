@@ -15,14 +15,14 @@ Next.js + React + TypeScript 的 FinSight 产品前端。页面只读取真实 F
 先启动 FastAPI：
 
 ```bash
-cd /d/financial-intelligence-platform
+cd finsight
 ./.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8100
 ```
 
 开发模式：
 
 ```bash
-cd /d/financial-intelligence-platform/web
+cd finsight/web
 npm install
 npm run dev -- --hostname 127.0.0.1 --port 3000
 ```
@@ -30,8 +30,9 @@ npm run dev -- --hostname 127.0.0.1 --port 3000
 生产模式：
 
 ```bash
-cd /d/financial-intelligence-platform/web
+cd finsight/web
 npm run typecheck
+npm test
 npm run build
 npm run start -- --hostname 127.0.0.1 --port 3000
 ```
