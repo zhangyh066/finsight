@@ -36,7 +36,7 @@ export default async function HomePage() {
             你得到的不只是一个答案，还有它来自哪里、能证明什么，以及还缺少什么。
           </p>
           <div className="hero-actions">
-            <Link href="/agent" className="button button-accent">打开研究助手</Link>
+            <Link href="/research" className="button button-accent">打开证据研究板</Link>
             <Link href="/news" className="button button-secondary">查看新闻底账</Link>
           </div>
         </div>

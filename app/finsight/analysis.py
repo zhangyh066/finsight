@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from app.adapters.errors import AdapterError
 from app.finsight.models import AnalysisResult, AnalysisRun, NewsItem
-from app.finsight.sources import get_source
+from app.finsight.sources import get_source, known_feed_id
 from app.schemas import utc_now
 
 
@@ -94,7 +94,7 @@ class FinSightAnalysisService:
         return success, skipped
 
     def run(self, feed_id: str | None = None, limit: int = 10, news_id: str | None = None) -> AnalysisRun:
-        if feed_id and get_source(feed_id) is None:
+        if feed_id and not known_feed_id(feed_id):
             raise KeyError(feed_id)
         if news_id:
             record = self.store.get(news_id)

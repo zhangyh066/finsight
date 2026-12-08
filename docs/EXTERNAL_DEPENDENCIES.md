@@ -39,3 +39,20 @@ FinSight 通过 Adapter 复用外部能力。以下资产需要单独安装，�
 ## 数据与许可
 
 真实新闻数据库、模型权重、原项目数据库、上传材料和人工标签均不随仓库分发。第三方项目、模型、依赖与新闻内容分别受各自许可约束，详见 `NOTICE.md`。
+
+
+## AKShare 多频道资讯
+
+- 当前正式支持 `stock_news_global_em`、`stock_news_global_futu`、`stock_news_global_ths`，通过独立子进程调用并执行超时隔离。
+- `stock_news_global_cls` 当前没有逐篇链接，`stock_news_global_sina` 当前缺少逐篇标题和链接；配置保留但禁止进入正式新闻库，不用频道首页代替原文。
+- 每个频道独立解析、限速、幂等和记录错误。空标题、缺来源或缺链接的记录跳过并披露，不生成补位材料。
+- 调度统一顺序处理 RSS、AKShare 和关注企业，不自动并发模型推理，不把采集完成当作索引完成。
+
+## 可选 DeepSeek 适配器
+
+- 内部 FinCUGE 和确定性 Agent 是默认路径，`FIP_LLM_ENABLED` 默认 `false`。
+- 外部启用时默认模型 ID 为 `deepseek-4.1-flash`，base URL、密钥、超时和预算均通过进程环境显式配置。
+- 不读取现有 `.env`，不保存或记录密钥，不将外部模型输出当作事实、人工标签或独立验证。
+- 外部候选必须通过 EvidenceRegistry、原文 quote、类型和权限校验；失败回退内部模板并记录原因。
+
+## EFDW

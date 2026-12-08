@@ -38,11 +38,13 @@ FinSight 面向研究、产品演示和二次开发，**不是自动荐股工具
 | 财经事件中心 | 候选检测、双原文对照、人工确认/拒绝、事件时间线和覆盖评估 |
 | 热点主题中心 | 版本化别名、原文命中位置、相关事件分离、按原始发布时间趋势 |
 | AI 财经助手 | 受限工具调用、证据校验、会话回放、缺失拒答，不使用自由 SQL |
+| 证据研究板 | Claim Ledger、积极/压力/背景分栏、数值口径对照、信息缺口与不可变快照 |
+| 模拟评审 | 独立模拟规则、FinCUGE 分歧队列、过期正文隔离；不进入人工指标 |
 | 今日财经简报 | 确定性模板、五段内容、覆盖统计和真实来源引用 |
 | 人工评估工作台 | 情绪/领域/主体标签、终审、修订历史、正文过期保护、指标降级 |
 | 企业研究扩展 | EFDW 只读财务面板、MinerU 学术引用、固定证据研究报告 |
 
-三个常驻 feed 为国家统计局「数据发布」「数据解读」和中国新闻网「财经新闻」。另有 AKShare `stock_news_em` 个股新闻实验源，可按六位股票代码采集东方财富聚合的真实新闻摘要、文章来源与链接。仅保存摘要或必要片段，**不代表全网新闻、完整正文或全文转载授权**。
+三个常驻 RSS feed 为国家统计局「数据发布」「数据解读」和中国新闻网「财经新闻」。AKShare 个股新闻之外，已增加东方财富、富途牛牛、同花顺多频道适配器；财联社和新浪当前契约缺少逐篇原文链接，保留配置但禁止进入正式库。仅保存摘要或必要片段，**不代表全网新闻、完整正文或全文转载授权**。
 
 ## 快速开始
 
@@ -162,6 +164,8 @@ PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_collect_stock_news.py -
 | `FIP_MINERU_ROOT` | 项目同级 `../mineru` | MinerU 独立环境根目录 |
 | `FIP_FINCUGE_BASE_URL` | `http://127.0.0.1:7860` | 原 FinCUGE 单实例地址 |
 | `FIP_FINCUGE_ROOT` | 项目同级 `../ai` | 可选 FinCUGE 本地安装根目录 |
+| `FIP_LLM_ENABLED` | `false` | 是否启用外部模型适配器；默认只用内部 Agent |
+| `FIP_DEEPSEEK_MODEL` | `deepseek-4.1-flash` | 外部启用时的默认模型 ID，可配置 |
 | `FIP_EFDW_BASE_URL` | `http://127.0.0.1:8000` | EFDW 只读服务地址 |
 | `FIP_FINSIGHT_PG_DSN` | `postgresql://postgres@127.0.0.1:5433/finsight` | 本机 PostgreSQL 连接 |
 | `FIP_FINSIGHT_RETRIEVAL_BACKEND` | `file` | `file` 或 `pgvector` |
@@ -227,7 +231,7 @@ FinCUGE 单 GPU     BGE CPU 独立子进程
 
 CI 实际运行：[GitHub Actions #47076337572](https://github.com/zhangyh066/finsight/actions/runs/47076337572)。
 
-最新增量验收：后端 **327 项测试**，其中 28 项属性测试执行 560 个生成案例；前端动态 ID 测试执行 512 个生成案例。2026-12-08 多公司真实验收包含宁德时代与平安银行、340 条新闻、1,020 次有效模型任务和 340 条当前索引，详见 [多公司关注与 AKShare](docs/FinSight-多公司监控与AKShare第二十七阶段.md)。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
+最新增量验收：后端 **353 项测试**，其中 29 项属性测试执行 580 个生成案例；前端动态 ID 测试执行 512 个生成案例。2026-12-08 最新真实验收包含宁德时代与平安银行、346 条新闻、1,038 次有效模型任务和 346 条当前索引。详见 [多公司关注与 AKShare](docs/FinSight-多公司监控与AKShare第二十七阶段.md) 与 [证据研究板与多源情报](docs/FinSight-证据研究板与多源情报第二十八阶段.md)。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
 
 详细证据见 [Scheduled 自动采集与刷新](docs/FinSight-Scheduled自动采集与刷新第二十三阶段.md)、[人工评估指南](docs/FinSight-人工评估闭环第十五阶段.md) 和 [事件评估口径](docs/FinSight-事件评估口径第十九阶段.md)。
 
@@ -266,7 +270,7 @@ docs/                # 架构、API、限制、启动与真实验收记录
 
 ## Roadmap
 
-- **当前**：真实采集、FinCUGE 分析、企业关注列表与多对多关联、串行批量采集、混合检索、候选复核、主题、简报、受限 Agent 和人工评估框架。
+- **当前**：多源真实采集、FinCUGE 分析、企业关注与多对多关联、混合检索、Claim Ledger、数值口径对照、研究快照、候选复核、主题、简报、受限 Agent 和人工/模拟分账评估。
 - **下一阶段**：扩充合规来源、完成人工模型与事件评估、建立可比较的 Precision/Recall。
 - **后续工程**：评估其余 Repository 的 PostgreSQL 切换、备份恢复、鉴权、多实例锁和容器部署。
 
@@ -289,6 +293,7 @@ docs/                # 架构、API、限制、启动与真实验收记录
 - [系统架构图](docs/架构图.md)
 - [API 说明](docs/API.md)
 - [PostgreSQL 本地启动](docs/PostgreSQL本地启动.md)
+- [备份与恢复](docs/备份与恢复.md)
 - [贡献与开发约束](CONTRIBUTING.md)
 - [GitHub 发布检查清单](docs/GitHub发布检查清单.md)
 - [外部依赖与安装边界](docs/EXTERNAL_DEPENDENCIES.md)

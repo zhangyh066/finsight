@@ -6,6 +6,7 @@ import type {
   EvaluationRecord,
   EvaluationReport,
   EvaluationReviewResponse,
+  SimulatedEvaluationReport,
 } from "../lib/api";
 import { formatConfidence, formatDate } from "../lib/format";
 import { StatusBadge } from "./StatusBadge";
@@ -203,14 +204,18 @@ function ReviewForm({ record, reviewer, setReviewer, onSaved }: {
   );
 }
 
-export function EvaluationWorkspace({ initialItems, initialMetrics }: {
+export function EvaluationWorkspace({ initialItems, initialMetrics, initialSimulated }: {
   initialItems: EvaluationRecord[];
   initialMetrics: EvaluationReport;
+  initialSimulated: SimulatedEvaluationReport;
 }) {
   const [items, setItems] = useState(initialItems);
   const [selectedId, setSelectedId] = useState(initialItems[0]?.news_id ?? "");
   const [reviewer, setReviewer] = useState("");
   const [metrics, setMetrics] = useState(initialMetrics);
+  const [simulated, setSimulated] = useState(initialSimulated);
+  const [simulatedBusy, setSimulatedBusy] = useState(false);
+  const [simulatedError, setSimulatedError] = useState("");
   const [metricsError, setMetricsError] = useState("");
   const selected = items.find((item) => item.news_id === selectedId) ?? items[0];
 
@@ -231,6 +236,25 @@ export function EvaluationWorkspace({ initialItems, initialMetrics }: {
     void refreshMetrics();
   }
 
+  async function runSimulated() {
+    setSimulatedBusy(true);
+    setSimulatedError("");
+    try {
+      const response = await fetch("/api/evaluation/simulated", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ limit: 20, strategy: "stratified" }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "模拟评审失败");
+      setSimulated(payload as SimulatedEvaluationReport);
+    } catch (error) {
+      setSimulatedError(error instanceof Error ? error.message : "模拟评审失败");
+    } finally {
+      setSimulatedBusy(false);
+    }
+  }
+
   return (
     <>
       <section className="metrics-panel">
@@ -244,6 +268,27 @@ export function EvaluationWorkspace({ initialItems, initialMetrics }: {
           <div className="metric-card"><span>主体严格匹配</span><strong>{metric(metrics.entity.strict_match_accuracy)}</strong><small>{metrics.entity.evaluated_count} 条有效标签</small></div>
         </div>
         {metricsError && <div className="alert alert-error">{metricsError}</div>}
+      </section>
+      <section className="metrics-panel simulated-panel">
+        <div className="section-header">
+          <div><span className="eyebrow">独立模拟评审 · 不是人工真值</span><h2>模拟规则与 FinCUGE 分歧</h2></div>
+          <button className="button button-secondary" type="button" disabled={simulatedBusy} onClick={() => void runSimulated()}>{simulatedBusy ? "正在模拟…" : "运行 20 条分层模拟评审"}</button>
+        </div>
+        <div className="three-column">
+          <div className="metric-card"><span>模拟评审记录</span><strong>{simulated.record_count}</strong><small>{simulated.generator}</small></div>
+          <div className="metric-card"><span>任务分歧</span><strong>{simulated.disagreement_count}</strong><small>不是模型错误率</small></div>
+          <div className="metric-card"><span>人工指标受影响</span><strong>{simulated.human_metrics_affected ? "是" : "否"}</strong><small>两套结果分账保存</small></div>
+        </div>
+        {simulatedError && <div className="alert alert-error">{simulatedError}</div>}
+        <ul className="plain-list">{simulated.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
+        {simulated.disagreements.length > 0 && (
+          <details>
+            <summary>查看前 {Math.min(10, simulated.disagreements.length)} 条待复核分歧</summary>
+            {simulated.disagreements.slice(0, 10).map((item, index) => (
+              <p className="small" key={`${item.news_id}:${item.task}:${index}`}><span className="code">{item.news_id}</span> · {item.task}：FinCUGE={item.model_answer ?? "空"} / 模拟={item.simulated_answer ?? "空"}</p>
+            ))}
+          </details>
+        )}
       </section>
       <div className="evaluation-layout">
         <aside className="evaluation-queue" aria-label="待评审新闻队列">

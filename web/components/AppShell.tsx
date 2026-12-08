@@ -21,6 +21,7 @@ const navigation = [
   {
     label: "研究",
     links: [
+      { href: "/research", label: "证据研究" },
       { href: "/events", label: "财经事件" },
       { href: "/agent", label: "AI 研究助手" },
       { href: "/evaluation", label: "人工评估" },

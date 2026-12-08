@@ -29,6 +29,12 @@ class Settings:
     finsight_briefing_store: str = os.getenv("FIP_FINSIGHT_BRIEFING_STORE", "sqlite")
     finsight_agent_store: str = os.getenv("FIP_FINSIGHT_AGENT_STORE", "sqlite")
     finsight_topic_store: str = os.getenv("FIP_FINSIGHT_TOPIC_STORE", "sqlite")
+    llm_enabled: bool = os.getenv("FIP_LLM_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+    deepseek_base_url: str = os.getenv("FIP_DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    deepseek_model: str = os.getenv("FIP_DEEPSEEK_MODEL", "deepseek-4.1-flash")
+    deepseek_api_key: str | None = os.getenv("FIP_DEEPSEEK_API_KEY")
+    deepseek_timeout_seconds: float = float(os.getenv("FIP_DEEPSEEK_TIMEOUT_SECONDS", "30"))
+    deepseek_max_calls: int = int(os.getenv("FIP_DEEPSEEK_MAX_CALLS", "1"))
 
     @property
     def news_db_path(self) -> Path:

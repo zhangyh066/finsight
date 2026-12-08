@@ -179,6 +179,14 @@ class CompanyRepository:
                 (stock_code,),
             ).fetchone()[0]
 
+    def company_ids_for_news(self, news_id: str) -> list[str]:
+        with self.store._connection() as connection:
+            rows = connection.execute(
+                "SELECT company_id FROM company_news WHERE news_id=? ORDER BY company_id",
+                (news_id,),
+            ).fetchall()
+        return [row["company_id"] for row in rows]
+
     def migrate_legacy_stock_news(self) -> None:
         legacy = [
             record for record in self.store.list(limit=100000)

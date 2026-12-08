@@ -522,3 +522,59 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 `stock_code` 为代码时只采集该关注企业；为 `null` 时按股票代码顺序串行采集全部启用企业。`limit` 为每家 1–100 条。单家失败不取消后续公司，返回 `company_count / succeeded_count / failed_count`、各公司 CollectionRun 和逐项错误。
 
 用户主动设置的 `limit` 截断不算失败，与上游、元数据和存储错误分开。采集后仍需 `/maintenance/refresh` 完成 FinCUGE、索引、主题与事件候选；不会自动并发调用模型。
+
+
+## FinSight 多频道与研究板
+
+### `GET /api/finsight/sources/akshare`
+
+返回五个 AKShare 频道配置、支持状态、方法名、内容权限和限制。当前只有东方财富、富途、同花顺正式启用；财联社和新浪因缺少逐篇链接或标题而禁用。配置支持不代表上游实时可用，以采集批次为准。
+
+### `POST /api/finsight/collections/akshare/{feed_id}`
+
+```json
+{"limit": 20}
+```
+
+通过独立子进程采集指定频道，限制按来源为 20–200 条。超时、空标题、缺链接和部分记录失败分别返回；用户设置的 limit 不算错误。采集后需核心维护才能进入最新模型与索引。
+
+### `POST /api/finsight/research/board`
+
+```json
+{
+  "stock_code": "300750",
+  "question": "这家公司近期有哪些积极因素、压力信号和未知问题？",
+  "limit": 20,
+  "comparison_limit": 10
+}
+```
+
+返回 Claim Ledger、积极/压力/背景分栏、原始证据、数值对照、覆盖统计和未知事项。只使用公司直接关联材料；`upstream_only` 不进入公司结论。快照保存到 SQLite。
+
+### `GET /api/finsight/research/boards/{board_id}`
+
+精确返回保存时的研究快照，不随新采集变化。快照不存在返回 404。
+
+### `POST /api/finsight/research/compare`
+
+```json
+{"left_news_id": "news:...", "right_news_id": "news:..."}
+```
+
+比较不同 news_id，返回 `same / rounded_match / period_mismatch / subject_mismatch / unit_mismatch / revision / numeric_conflict / incomparable`。同一 news_id 返回 422；缺主体、指标、期间或单位时不强行判断冲突。
+
+### `POST /api/finsight/evaluation/simulated/run`
+
+```json
+{"limit": 20, "news_id": null}
+```
+
+运行 `simulated_rules_v1` 预标注并生成与 FinCUGE 的分歧队列。只写模拟评审表，不改变人工评审和人工指标。
+
+### `GET /api/finsight/evaluation/simulated/report`
+
+返回当前正文版本的模拟记录数、任务分歧及解释边界。分歧不是错误率，不能替代人工 Macro-F1、Precision 或 Recall。
+
+### `GET/POST /api/finsight/companies/scheduler`
+
+统一查看或启停 RSS、AKShare 和关注企业调度。启用定时采集仍需启动配置允许；手动采集不绕过 disabled 配置。

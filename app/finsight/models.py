@@ -3,6 +3,8 @@ from typing import Any, Literal
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas import AtomicClaim, EvidenceItem
+
 
 class SourceConfig(BaseModel):
     source_id: str = Field(pattern=r"^[a-z][a-z0-9_]{2,40}$")
@@ -89,6 +91,10 @@ class SchedulerRunResult(BaseModel):
     collections: list[CollectionRun] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
+
+
+class SchedulerToggleRequest(BaseModel):
+    enabled: bool
 
 
 class SchedulerStatus(BaseModel):
@@ -180,6 +186,10 @@ class AnalysisBatchRequest(BaseModel):
 class StockNewsCollectionRequest(BaseModel):
     stock_code: str = Field(pattern=r"^\d{6}$")
     limit: int = Field(default=100, ge=1, le=100)
+
+
+class AkShareCollectionRequest(BaseModel):
+    limit: int = Field(default=100, ge=1, le=200)
 
 
 class CompanyWatchRequest(BaseModel):
@@ -394,6 +404,41 @@ class EvaluationHistoryResponse(BaseModel):
     limitations: list[str]
 
 
+class SimulatedReviewRunRequest(BaseModel):
+    news_id: str | None = Field(default=None, pattern=r"^news:[0-9a-f]{24}$")
+    limit: int = Field(default=20, ge=1, le=100)
+    strategy: Literal["latest", "stratified"] = "stratified"
+
+
+class SimulatedReviewRecord(BaseModel):
+    review_id: str
+    news_id: str
+    content_hash: str
+    labels: HumanLabels
+    generator: Literal["simulated_rules_v1"] = "simulated_rules_v1"
+    prompt_version: str
+    generated_at: datetime
+    raw_output: dict[str, Any]
+    limitations: list[str]
+
+
+class SimulatedDisagreement(BaseModel):
+    news_id: str
+    task: Literal["emotion", "newscat", "entity"]
+    model_answer: str | None
+    simulated_answer: str | None
+
+
+class SimulatedEvaluationReport(BaseModel):
+    record_count: int = Field(ge=0)
+    disagreement_count: int = Field(ge=0)
+    disagreements: list[SimulatedDisagreement]
+    generator: str
+    selection_strategy: Literal["latest", "stratified"] = "stratified"
+    human_metrics_affected: bool = False
+    limitations: list[str]
+
+
 class EvaluationReport(BaseModel):
     record_count: int
     emotion: dict[str, Any]
@@ -565,6 +610,32 @@ class EventEvaluationReport(BaseModel):
     limitations: list[str]
 
 
+class NumericAssertion(BaseModel):
+    subject: str
+    metric: str
+    value: str
+    unit: str
+    period: str | None
+    evidence_id: str
+    quote_start: int = Field(ge=0)
+    quote_end: int = Field(gt=0)
+    published_at: datetime | None = None
+    revision_hint: bool = False
+
+
+class EvidenceComparison(BaseModel):
+    comparison_id: str = Field(pattern=r"^comparison:[0-9a-f]{24}$")
+    kind: Literal[
+        "same", "rounded_match", "period_mismatch", "subject_mismatch",
+        "unit_mismatch", "revision", "numeric_conflict", "incomparable",
+    ]
+    left: NumericAssertion
+    right: NumericAssertion
+    left_normalized: str | None = None
+    right_normalized: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
 class AgentToolTrace(BaseModel):
     tool: str
     arguments: dict[str, Any]
@@ -624,6 +695,46 @@ class AgentResponse(BaseModel):
     limitations: list[str]
     errors: list[str]
     created_at: datetime
+
+
+class ResearchBoardRequest(BaseModel):
+    stock_code: str = Field(pattern=r"^\d{6}$")
+    question: str = Field(min_length=1, max_length=2000)
+    published_after: datetime | None = None
+    published_before: datetime | None = None
+    limit: int = Field(default=20, ge=1, le=50)
+    comparison_limit: int = Field(default=10, ge=0, le=30)
+
+
+class ResearchCompareRequest(BaseModel):
+    left_news_id: str = Field(pattern=r"^news:[0-9a-f]{24}$")
+    right_news_id: str = Field(pattern=r"^news:[0-9a-f]{24}$")
+
+
+class ResearchCompareResponse(BaseModel):
+    status: Literal["available", "partial", "missing"]
+    left: NewsItem
+    right: NewsItem
+    comparisons: list[EvidenceComparison]
+    limitations: list[str]
+
+
+class ResearchBoardResponse(BaseModel):
+    board_id: str = Field(pattern=r"^board:[0-9a-f]{32}$")
+    status: Literal["available", "partial", "missing"]
+    company: CompanyWatchItem
+    question: str
+    created_at: datetime
+    input_manifest_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    claims: list[AtomicClaim]
+    perspectives: dict[str, str]
+    decisions: dict[str, str | None]
+    evidence: list[EvidenceItem]
+    comparisons: list[EvidenceComparison]
+    unknowns: list[AtomicClaim]
+    coverage: dict[str, Any]
+    limitations: list[str]
+    trace_id: str
 
 
 class TopicDefinition(BaseModel):

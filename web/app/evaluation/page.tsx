@@ -1,6 +1,12 @@
 import { EmptyState } from "../../components/EmptyState";
 import { EvaluationWorkspace } from "../../components/EvaluationWorkspace";
-import { apiFetch, type EvaluationQueueResponse, type EvaluationReport } from "../../lib/api";
+import {
+  apiFetch,
+  type AkShareSourceView,
+  type EvaluationQueueResponse,
+  type EvaluationReport,
+  type SimulatedEvaluationReport,
+} from "../../lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -10,9 +16,11 @@ export default async function EvaluationPage({ searchParams }: {
   const { feed_id = "" } = await searchParams;
   const params = new URLSearchParams({ limit: "30" });
   if (feed_id) params.set("feed_id", feed_id);
-  const [queue, metrics] = await Promise.all([
+  const [queue, metrics, simulated, akshareSources] = await Promise.all([
     apiFetch<EvaluationQueueResponse>(`/api/finsight/evaluation/queue?${params}`),
     apiFetch<EvaluationReport>("/api/finsight/evaluation/metrics"),
+    apiFetch<SimulatedEvaluationReport>("/api/finsight/evaluation/simulated/report"),
+    apiFetch<AkShareSourceView[]>("/api/finsight/sources/akshare"),
   ]);
 
   return (
@@ -27,6 +35,10 @@ export default async function EvaluationPage({ searchParams }: {
           <option value="stats_zxfb">国家统计局·数据发布</option>
           <option value="stats_sjjd">国家统计局·数据解读</option>
           <option value="chinanews_finance">中国新闻网·财经</option>
+          <option value="eastmoney_stock_news">东方财富·个股新闻</option>
+          {akshareSources.filter((source) => source.supported).map((source) => (
+            <option value={source.feed_id} key={source.feed_id}>{source.name}</option>
+          ))}
         </select>
         <button className="button" type="submit">加载固定队列</button>
       </form>
@@ -40,7 +52,7 @@ export default async function EvaluationPage({ searchParams }: {
         建议固定三个 feed 各取 10 条，不因模型答案挑样本。只根据当前 feed 摘要判断，不用外部事实补写标签。
       </div>
       {queue.items.length ? (
-        <EvaluationWorkspace initialItems={queue.items} initialMetrics={metrics} />
+        <EvaluationWorkspace initialItems={queue.items} initialMetrics={metrics} initialSimulated={simulated} />
       ) : (
         <EmptyState title="当前筛选没有可评审记录" detail="三项当前正文分析完成后才会进入队列；缺失不会由系统补齐。" limitations={queue.limitations} />
       )}

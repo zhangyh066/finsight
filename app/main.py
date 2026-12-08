@@ -62,7 +62,10 @@ from app.orchestrator import ResearchOrchestrator
 from app.research_agent import ResearchAgent
 from app.finsight.briefing_store import BriefingRepository, PostgresBriefingRepository
 from app.finsight.briefings import FinSightBriefingService
+from app.finsight.akshare_feeds import AKSHARE_FEEDS, AkShareFeedService
+from app.finsight.companies import FinSightCompanyService
 from app.finsight.company_store import CompanyRepository
+from app.finsight.models import CollectionRun
 from app.finsight.agent import FinSightAgent
 from app.finsight.agent_store import AgentRepository, PostgresAgentRepository
 from app.finsight.agent_tools import AgentTools
@@ -78,6 +81,7 @@ from app.finsight.scheduler_store import PostgresSchedulerRepository, SchedulerR
 from app.finsight.pgvector_retrieval import PgVectorRetrieval
 from app.finsight.pgvector_store import PgVectorNewsStore
 from app.finsight.retrieval import BgeNewsRetrieval
+from app.finsight.stock_news import AkShareStockNewsService
 from app.finsight.store import SQLiteFinSightStore
 from app.finsight.topic_definitions import TOPIC_DEFINITIONS
 from app.finsight.topic_store import PostgresTopicRepository, TopicRepository
@@ -574,6 +578,41 @@ def ask_research_agent(research_input: ResearchAskRequest):
 
 finsight_store = SQLiteFinSightStore(settings.finsight_db_path)
 finsight_companies = CompanyRepository(finsight_store)
+finsight_stock_news = AkShareStockNewsService(finsight_store, companies=finsight_companies)
+finsight_company_service = FinSightCompanyService(finsight_companies, finsight_stock_news)
+finsight_akshare_feeds = AkShareFeedService(finsight_store)
+
+
+def collect_watchlist() -> CollectionRun:
+    batch = finsight_company_service.collect(limit=10)
+    runs = batch.runs
+    return CollectionRun(
+        run_id=batch.batch_id,
+        source_id="company_watchlist",
+        feed_id="company_watchlist",
+        started_at=batch.started_at,
+        finished_at=batch.finished_at,
+        status=batch.status,
+        fetched_count=sum(run.fetched_count for run in runs),
+        accepted_count=sum(run.accepted_count for run in runs),
+        inserted_count=batch.inserted_count,
+        updated_count=batch.updated_count,
+        unchanged_count=batch.unchanged_count,
+        skipped_count=sum(run.skipped_count for run in runs),
+        error_count=len(batch.errors),
+        errors=batch.errors,
+        limitations=batch.limitations,
+    )
+
+
+extended_collectors = {
+    definition.source.feed_id: (
+        lambda feed_id=definition.source.feed_id, limit=min(20, definition.source.max_items):
+        finsight_akshare_feeds.collect(feed_id, limit)
+    )
+    for definition in AKSHARE_FEEDS if definition.supported
+}
+extended_collectors["company_watchlist"] = collect_watchlist
 finsight_fetcher = HttpxFeedFetcher(settings.finsight_http_timeout_seconds)
 if settings.finsight_scheduler_store == "postgres":
     scheduler_repository = PostgresSchedulerRepository(settings.finsight_pg_dsn)
@@ -586,6 +625,7 @@ finsight_scheduler = FinSightScheduler(
     scheduler_repository,
     enabled=settings.finsight_schedule_enabled,
     interval_minutes=settings.finsight_collect_interval_minutes,
+    collectors=extended_collectors,
 )
 finsight_retrieval = BgeNewsRetrieval(
     settings.mineru_root,
@@ -652,4 +692,5 @@ app.include_router(create_finsight_router(
     scheduler=finsight_scheduler,
     evaluation=finsight_evaluation,
     companies=finsight_companies,
+    akshare_feeds=finsight_akshare_feeds,
 ))

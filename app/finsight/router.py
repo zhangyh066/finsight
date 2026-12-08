@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Path, Query
 
 from app.finsight.agent import FinSightAgent
+from app.finsight.akshare_feeds import AKSHARE_FEEDS, AkShareFeedService, source_view
 from app.finsight.analysis import FinSightAnalysisService
 from app.finsight.companies import FinSightCompanyService
 from app.finsight.company_store import CompanyRepository
@@ -13,11 +14,13 @@ from app.finsight.event_store import EventError
 from app.finsight.evaluation_service import EvaluationError
 from app.finsight.ingestion import FinSightIngestionService
 from app.finsight.maintenance import CORE_STEPS, run_maintenance
+from app.finsight.research_board import FinSightResearchBoardService
 from app.finsight.stock_news import AkShareStockNewsService
 from app.finsight.models import (
     AgentAskRequest,
     AgentResponse,
     AgentToolTrace,
+    AkShareCollectionRequest,
     Briefing,
     BriefingRequest,
     AnalysisBatchRequest,
@@ -46,8 +49,15 @@ from app.finsight.models import (
     NewsListResponse,
     RetrievalResponse,
     RetrievalStatus,
+    ResearchBoardRequest,
+    ResearchBoardResponse,
+    ResearchCompareRequest,
+    ResearchCompareResponse,
     SchedulerRunResult,
     SchedulerStatus,
+    SchedulerToggleRequest,
+    SimulatedEvaluationReport,
+    SimulatedReviewRunRequest,
     SourceConfig,
     StockNewsCollectionRequest,
     TopicBuildRun,
@@ -57,9 +67,10 @@ from app.finsight.models import (
 )
 from app.finsight.retrieval import RetrievalError
 from app.finsight.scheduler import SchedulerBusyError, SchedulerDisabledError
+from app.finsight.simulated_evaluation import SimulatedEvaluationService
 from app.finsight.topic_definitions import TOPIC_BY_ID
 from app.finsight.topics import TopicError
-from app.finsight.sources import SOURCES, get_source
+from app.finsight.sources import SOURCES, get_source, known_feed_id
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -73,16 +84,22 @@ def _utc(value: datetime | None) -> datetime | None:
 def create_finsight_router(
     store, fetcher, analyzer=None, retrieval=None, events=None, agent=None,
     topics=None, briefings=None, scheduler=None, evaluation=None, stock_news=None,
-    companies=None,
+    companies=None, akshare_feeds=None, research_board=None, simulated_evaluation=None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/finsight", tags=["finsight"])
     ingestion = FinSightIngestionService(store, fetcher)
     company_repository = companies or CompanyRepository(store)
+    research_service = research_board or FinSightResearchBoardService(store, company_repository)
     stock_ingestion = stock_news or AkShareStockNewsService(
         store, companies=company_repository
     )
+    akshare_ingestion = akshare_feeds or AkShareFeedService(store)
     company_service = FinSightCompanyService(company_repository, stock_ingestion)
     analysis = FinSightAnalysisService(store, analyzer) if analyzer is not None else None
+    simulated_service = simulated_evaluation or (
+        SimulatedEvaluationService(store, evaluation.repository, company_repository)
+        if evaluation is not None else None
+    )
     operation_lock = threading.Lock()
 
     @contextmanager
@@ -100,6 +117,20 @@ def create_finsight_router(
     @router.get("/sources", response_model=list[SourceConfig])
     def sources():
         return SOURCES
+
+    @router.get("/sources/akshare")
+    def akshare_sources():
+        return [source_view(definition) for definition in AKSHARE_FEEDS]
+
+    @router.post("/collections/akshare/{feed_id}", response_model=CollectionRun)
+    def collect_akshare(feed_id: str, request: AkShareCollectionRequest):
+        try:
+            with exclusive_operation():
+                return akshare_ingestion.collect(feed_id, request.limit)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="未配置的 AKShare 频道") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @router.post("/collections/{feed_id}", response_model=CollectionRun)
     def collect(feed_id: str):
@@ -167,6 +198,33 @@ def create_finsight_router(
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    @router.post("/research/board", response_model=ResearchBoardResponse)
+    def generate_research_board(request: ResearchBoardRequest):
+        normalized = request.model_copy(update={
+            "published_after": _utc(request.published_after),
+            "published_before": _utc(request.published_before),
+        })
+        try:
+            return research_service.generate(normalized)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="关注企业不存在") from exc
+
+    @router.get("/research/boards/{board_id}", response_model=ResearchBoardResponse)
+    def get_research_board(board_id: str = Path(pattern=r"^board:[0-9a-f]{32}$")):
+        response = research_service.get(board_id)
+        if response is None:
+            raise HTTPException(status_code=404, detail="研究快照不存在")
+        return response
+
+    @router.post("/research/compare", response_model=ResearchCompareResponse)
+    def compare_research_materials(request: ResearchCompareRequest):
+        try:
+            return research_service.compare(request.left_news_id, request.right_news_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="新闻不存在") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @router.post("/maintenance/refresh")
     def refresh_core_pipeline():
         with exclusive_operation():
@@ -181,6 +239,16 @@ def create_finsight_router(
         if scheduler is None:
             raise HTTPException(status_code=503, detail="RSS 调度器未配置")
         return scheduler.status()
+
+    @router.get("/companies/scheduler", response_model=SchedulerStatus)
+    def company_scheduler_status():
+        return scheduler_status()
+
+    @router.post("/companies/scheduler", response_model=SchedulerStatus)
+    def toggle_company_scheduler(request: SchedulerToggleRequest):
+        if request.enabled:
+            return start_scheduler()
+        return stop_scheduler()
 
     @router.post("/scheduler/run", response_model=SchedulerRunResult)
     def run_scheduler():
@@ -277,7 +345,7 @@ def create_finsight_router(
     ):
         if evaluation is None:
             raise HTTPException(status_code=503, detail="人工评估服务未配置")
-        if feed_id and get_source(feed_id) is None:
+        if feed_id and not known_feed_id(feed_id):
             raise HTTPException(status_code=404, detail="未配置的 feed")
         return evaluation.queue(feed_id=feed_id, limit=limit, offset=offset)
 
@@ -297,6 +365,23 @@ def create_finsight_router(
         if evaluation is None:
             raise HTTPException(status_code=503, detail="人工评估服务未配置")
         return evaluation.metrics()
+
+    @router.post("/evaluation/simulated/run", response_model=SimulatedEvaluationReport)
+    def run_simulated_evaluation(request: SimulatedReviewRunRequest):
+        if simulated_service is None:
+            raise HTTPException(status_code=503, detail="模拟评审服务未配置")
+        try:
+            return simulated_service.run(
+                news_id=request.news_id, limit=request.limit, strategy=request.strategy
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="新闻不存在") from exc
+
+    @router.get("/evaluation/simulated/report", response_model=SimulatedEvaluationReport)
+    def simulated_evaluation_report():
+        if simulated_service is None:
+            raise HTTPException(status_code=503, detail="模拟评审服务未配置")
+        return simulated_service.report()
 
     @router.get("/evaluation/history/{news_id}", response_model=EvaluationHistoryResponse)
     def evaluation_history(news_id: str):
@@ -340,7 +425,7 @@ def create_finsight_router(
     ):
         if retrieval is None:
             raise HTTPException(status_code=503, detail="BGE Retrieval 未配置")
-        if feed_id and get_source(feed_id) is None:
+        if feed_id and not known_feed_id(feed_id):
             raise HTTPException(status_code=404, detail="未配置的 feed")
         try:
             return retrieval.search(

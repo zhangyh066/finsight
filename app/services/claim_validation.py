@@ -1,12 +1,13 @@
 import re
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 from itertools import combinations
 
 from app.adapters.errors import AdapterError
 from app.schemas import AtomicClaim, ClaimType, EvidenceItem, SupportStatus
 from app.services.deduplication import normalize_content
 from app.services.evidence_registry import EvidenceRegistry
+from app.services.numeric import normalize_numeric, rounding_match
 
 
 SUPPORTED_RULES = {"year_over_year_delta"}
@@ -268,23 +269,7 @@ class ClaimValidator:
 
     @classmethod
     def _normalize_numeric(cls, value, unit) -> tuple[Decimal, str, int] | None:
-        try:
-            original = cls._decimal(value)
-        except (InvalidOperation, TypeError, ValueError):
-            return None
-        normalized_unit = unit or ""
-        if normalized_unit in {"元", "千元", "万元", "亿元"}:
-            factors = {
-                "元": (Decimal("1"), 0),
-                "千元": (Decimal("1000"), 3),
-                "万元": (Decimal("10000"), 4),
-                "亿元": (Decimal("100000000"), 8),
-            }
-            factor, exponent = factors[normalized_unit]
-            return original * factor, "元", original.as_tuple().exponent + exponent
-        if normalized_unit in {"%", "％"}:
-            return original / Decimal("100"), "ratio", original.as_tuple().exponent - 2
-        return original, normalized_unit, original.as_tuple().exponent
+        return normalize_numeric(value, unit)
 
     @staticmethod
     def _rounding_match(
@@ -293,9 +278,4 @@ class ClaimValidator:
         right: Decimal,
         right_precision: int,
     ) -> bool:
-        precision = max(left_precision, right_precision)
-        quantum = Decimal("1").scaleb(precision)
-        return (
-            left.quantize(quantum, rounding=ROUND_HALF_UP)
-            == right.quantize(quantum, rounding=ROUND_HALF_UP)
-        )
+        return rounding_match(left, left_precision, right, right_precision)

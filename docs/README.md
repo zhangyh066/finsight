@@ -6,12 +6,14 @@
 - [系统架构图](架构图.md)
 - [API 说明](API.md)
 - [PostgreSQL 本地启动](PostgreSQL本地启动.md)
+- [备份与恢复](备份与恢复.md)
 - [外部依赖与安装边界](EXTERNAL_DEPENDENCIES.md)
 - [贡献与开发约束](../CONTRIBUTING.md)
 - [GitHub 发布检查清单](GitHub发布检查清单.md)
 
 ## 当前能力与验收
 
+- [证据研究板与多源情报第二十八阶段](FinSight-证据研究板与多源情报第二十八阶段.md)：多频道、Claim Ledger、对照、快照、模拟分账与 353 项测试。
 - [多公司关注与 AKShare 第二十七阶段](FinSight-多公司监控与AKShare第二十七阶段.md)：关注列表、多对多关联、两家公司真实采集、1,020 次推理与 327 项测试。
 - [Scheduled 自动采集与刷新第二十三阶段](FinSight-Scheduled自动采集与刷新第二十三阶段.md)：真实自动采集、36 条新增、289 条新闻与 867 次推理。
 - [一键维护刷新第二十阶段](FinSight-一键维护刷新第二十阶段.md)：六步维护顺序、失败即停与真实幂等结果。

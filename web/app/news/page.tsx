@@ -1,11 +1,14 @@
+import { AkShareSourcePanel } from "../../components/AkShareSourcePanel";
 import { EmptyState } from "../../components/EmptyState";
 import { NewsCard } from "../../components/NewsCard";
 import { NewsOperations } from "../../components/NewsOperations";
 import {
   apiFetch,
+  type AkShareSourceView,
   type AnalysisStats,
   type NewsListResponse,
   type RetrievalStatus,
+  type SchedulerStatus,
 } from "../../lib/api";
 
 export const dynamic = "force-dynamic";
@@ -17,10 +20,12 @@ export default async function NewsPage({ searchParams }: {
   const params = new URLSearchParams({ limit: "30" });
   if (q) params.set("q", q);
   if (source_id) params.set("source_id", source_id);
-  const [result, analysis, retrieval] = await Promise.all([
+  const [result, analysis, retrieval, akshareSources, scheduler] = await Promise.all([
     apiFetch<NewsListResponse>(`/api/finsight/news?${params}`),
     apiFetch<AnalysisStats>("/api/finsight/analysis/stats"),
     apiFetch<RetrievalStatus>("/api/finsight/retrieval/status"),
+    apiFetch<AkShareSourceView[]>("/api/finsight/sources/akshare"),
+    apiFetch<SchedulerStatus>("/api/finsight/scheduler/status"),
   ]);
 
   return (
@@ -30,6 +35,7 @@ export default async function NewsPage({ searchParams }: {
         <p>搜索当前已采集材料，正文以 feed 摘要或必要片段为主，不代表完整正文。</p>
       </div>
       <NewsOperations analysis={analysis} retrieval={retrieval} />
+      <AkShareSourcePanel sources={akshareSources} scheduler={scheduler} />
       <form className="form-inline news-filter" method="get">
         <input className="input" type="search" name="q" defaultValue={q} placeholder="搜索标题或内容，例如：宁德时代" aria-label="搜索新闻" />
         <select className="select" name="source_id" defaultValue={source_id} aria-label="来源筛选">

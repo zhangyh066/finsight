@@ -34,6 +34,7 @@ class FinSightScheduler:
         enabled: bool = False,
         interval_minutes: int = 60,
         sources=None,
+        collectors=None,
         clock=utc_now,
     ):
         if not 5 <= interval_minutes <= 1440:
@@ -43,6 +44,7 @@ class FinSightScheduler:
         self.enabled = enabled
         self.interval_minutes = interval_minutes
         self.sources = tuple(source for source in (SOURCES if sources is None else sources) if source.enabled)
+        self.collectors = dict(collectors or {})
         self.clock = clock
         self._run_lock = threading.Lock()
         self._lifecycle_lock = threading.RLock()
@@ -57,7 +59,7 @@ class FinSightScheduler:
         run_count, last_run = self.repository.snapshot()
         active = self._run_lock.locked()
         limitations = [
-            "仅顺序采集已启用的固定 RSS 来源，不自动执行 FinCUGE、索引迁移或事件确认。",
+            "仅顺序采集已启用的 RSS、AKShare 和关注企业来源，不自动执行 FinCUGE、索引迁移或事件确认。",
             "新记录需要显式重建新闻索引、迁移 pgvector 并更新主题后才会进入检索。",
             "单进程调度不支持多个 API worker 同时运行；状态只保留最近批次摘要和累计执行次数。",
             "调度停止不取消已开始的手动采集；已启动的来源请求完成后才释放批次锁。",
@@ -71,7 +73,7 @@ class FinSightScheduler:
             run_in_progress=active,
             interval_minutes=self.interval_minutes,
             timezone=SCHEDULER_TIMEZONE,
-            feed_ids=[source.feed_id for source in self.sources],
+            feed_ids=[*[source.feed_id for source in self.sources], *self.collectors],
             next_run_at=next_run_at,
             last_run_id=last_run.run_id if last_run else None,
             last_trigger=last_run.trigger if last_run else None,
@@ -132,7 +134,7 @@ class FinSightScheduler:
             trigger=trigger,
             started_at=started_at,
             status="running",
-            feed_count=len(self.sources),
+            feed_count=len(self.sources) + len(self.collectors),
             limitations=["仅保存各 feed 允许保存的必要内容或摘要；来源明细见 collections。"],
         )
         try:
@@ -143,8 +145,8 @@ class FinSightScheduler:
         collections = []
         errors = []
         try:
-            if not self.sources:
-                errors.append("没有已启用的 RSS 来源")
+            if not self.sources and not self.collectors:
+                errors.append("没有已启用的采集来源")
             for source in self.sources:
                 try:
                     run = self.ingestion.collect(source.feed_id)
@@ -154,6 +156,15 @@ class FinSightScheduler:
                     continue
                 collections.append(run)
                 errors.extend(f"{run.feed_id}: {error}" for error in run.errors)
+            for feed_id, collector in self.collectors.items():
+                try:
+                    run = collector()
+                except Exception as exc:
+                    LOGGER.exception("扩展来源 %s 采集异常", feed_id)
+                    errors.append(f"{feed_id}: {type(exc).__name__}: {exc}")
+                    continue
+                collections.append(run)
+                errors.extend(f"{feed_id}: {error}" for error in run.errors)
             if not collections or all(run.status == "error" for run in collections):
                 status = "error"
             elif errors or any(run.status != "available" for run in collections):

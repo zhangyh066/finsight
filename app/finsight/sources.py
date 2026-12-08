@@ -39,3 +39,11 @@ SOURCE_BY_FEED = {source.feed_id: source for source in SOURCES}
 
 def get_source(feed_id: str) -> SourceConfig | None:
     return SOURCE_BY_FEED.get(feed_id)
+
+
+def known_feed_id(feed_id: str) -> bool:
+    if get_source(feed_id) is not None:
+        return True
+    from app.finsight.akshare_feeds import FEED_BY_ID
+    from app.finsight.stock_news import STOCK_NEWS_SOURCE
+    return feed_id in FEED_BY_ID or feed_id == STOCK_NEWS_SOURCE.feed_id

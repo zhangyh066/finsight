@@ -343,6 +343,133 @@ export interface CompanyCollectionBatch {
   limitations: string[];
 }
 
+export interface NumericAssertion {
+  subject: string;
+  metric: string;
+  value: string;
+  unit: string;
+  period: string | null;
+  evidence_id: string;
+  quote_start: number;
+  quote_end: number;
+  published_at: string | null;
+  revision_hint: boolean;
+}
+
+export interface EvidenceComparison {
+  comparison_id: string;
+  kind: "same" | "rounded_match" | "period_mismatch" | "subject_mismatch" | "unit_mismatch" | "revision" | "numeric_conflict" | "incomparable";
+  left: NumericAssertion;
+  right: NumericAssertion;
+  left_normalized: string | null;
+  right_normalized: string | null;
+  limitations: string[];
+}
+
+export interface ResearchEvidence {
+  evidence_id: string;
+  kind: string;
+  title: string;
+  source: string;
+  source_locator: string;
+  url: string | null;
+  published_at: string | null;
+  text: string | null;
+  value: unknown;
+  limitations: string[];
+}
+
+export interface AtomicClaim {
+  claim_id: string;
+  claim_type: "fact" | "source_statement" | "inference" | "unknown";
+  support_status: string;
+  subject: string;
+  predicate: string;
+  value: unknown;
+  period: string | null;
+  evidence_ids: string[];
+  quote_start: number | null;
+  quote_end: number | null;
+  limitations: string[];
+}
+
+export interface ResearchBoard {
+  board_id: string;
+  status: DataStatus;
+  company: CompanyWatchItem;
+  question: string;
+  created_at: string;
+  input_manifest_hash: string;
+  claims: AtomicClaim[];
+  perspectives: Record<string, "positive" | "pressure" | "background">;
+  decisions: Record<string, string | null>;
+  evidence: ResearchEvidence[];
+  comparisons: EvidenceComparison[];
+  unknowns: AtomicClaim[];
+  coverage: {
+    direct_material_count: number;
+    direct_candidate_count: number;
+    upstream_only_count: number;
+    publisher_counts: Record<string, number>;
+    model_decision_counts: Record<string, number>;
+    comparison_count: number;
+    earliest_published_at: string | null;
+    latest_published_at: string | null;
+  };
+  limitations: string[];
+  trace_id: string;
+}
+
+export interface ResearchCompareResult {
+  status: DataStatus;
+  left: NewsItem;
+  right: NewsItem;
+  comparisons: EvidenceComparison[];
+  limitations: string[];
+}
+
+export interface SimulatedEvaluationReport {
+  record_count: number;
+  disagreement_count: number;
+  disagreements: Array<{
+    news_id: string;
+    task: "emotion" | "newscat" | "entity";
+    model_answer: string | null;
+    simulated_answer: string | null;
+  }>;
+  generator: string;
+  selection_strategy: "latest" | "stratified";
+  human_metrics_affected: false;
+  limitations: string[];
+}
+
+export interface AkShareSourceView {
+  feed_id: string;
+  name: string;
+  publisher: string;
+  method: string;
+  supported: boolean;
+  enabled: boolean;
+  max_items: number;
+  content_rights: string;
+  limitations: string[];
+}
+
+export interface SchedulerStatus {
+  enabled: boolean;
+  storage_backend: "sqlite" | "postgres";
+  running: boolean;
+  run_in_progress: boolean;
+  interval_minutes: number;
+  timezone: string;
+  feed_ids: string[];
+  next_run_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+  run_count: number;
+  limitations: string[];
+}
+
 export interface BriefingItem {
   text: string;
   evidence_ids: string[];
