@@ -2,183 +2,306 @@
 
 <div align="center">
 
-**把分散的财经新闻，变成可检索、可比较、可追溯的研究证据。**
+**今天，先看懂正在发生什么。**
 
-FinSight 面向普通投资者与财经研究者：它不预测股价，而是帮助用户看懂新闻在说什么、涉及谁、哪些说法有依据，以及还缺什么信息。
+以真实财经 NLP、事件关联和可追溯证据，帮助用户理解财经信息，而不是预测市场。
 
 [![CI](https://github.com/zhangyh066/finsight/actions/workflows/ci.yml/badge.svg)](https://github.com/zhangyh066/finsight/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-blue.svg)](https://www.python.org/)
 [![Node 24](https://img.shields.io/badge/Node.js-24-green.svg)](https://nodejs.org/)
 
-[核心功能](#核心功能) · [工作原理](#工作原理) · [快速开始](#快速开始) · [真实验证](#真实验证)
+[产品能力](#产品能力) · [快速开始](#快速开始) · [技术架构](#技术架构) · [真实验收](#真实验收) · [文档](#文档)
 
-<img src="docs/screenshots/22-FinSight证据研究板.png" alt="FinSight 证据研究板" width="900">
+<img src="docs/screenshots/20-FinSight证据研究台.png" alt="FinSight 财经信息首页" width="900">
 
 </div>
 
-## 解决什么问题
+## 为什么是 FinSight
 
-阅读一家公司的几十篇报道，真正困难的不是“再生成一份摘要”，而是：
+财经信息工具通常只负责展示新闻。FinSight 进一步完成：
 
-- 同一事件被反复转载，难以分辨新增信息。
-- 新闻观点、模型情绪和已经核实的事实容易混在一起。
-- 两篇报道的数值不同，可能是冲突，也可能只是期间、单位或统计口径不同。
-- AI 给出结论后，用户难以回到原文逐项核对。
+- **真实模型服务化**：复用 FinCUGE 微调模型完成情绪、新闻分类和主体抽取，不重训、不重复加载。
+- **新闻到事件的组织**：通过去重、语义检索和候选关联减少重复信息，再由人工决定是否形成事件。
+- **证据优先的回答**：财务数据、模型输出、原始材料和人工判断分开保存，缺失信息明确显示。
+- **可复核的 AI 工程**：支持人工标注、候选复核、修订历史、工具轨迹、索引版本和端到端测试。
 
-FinSight 的做法是：**保留原始材料，用真实模型完成标准化分析，再将每条研究结论绑定到原文证据；证据不足时明确留空。**
+FinSight 面向研究、产品演示和二次开发，**不是自动荐股工具，也不把新闻情绪解释为股票涨跌预测**。
 
-## 核心功能
+## 产品能力
 
-### 1. 财经新闻中心：采集、分析、去重
-
-从国家统计局、中国新闻网 RSS，以及 AKShare 的东方财富、富途牛牛、同花顺等公开频道获取新闻材料。用户也可以关注不同上市公司，按股票代码采集相关个股新闻。
-
-每条材料保留标题、摘要或必要片段、发布者、发布时间、原始链接和采集状态。URL 与内容哈希用于幂等入库和重复检测，转载不会自动被算作独立事实。
-
-**实现：** Python 采集 Adapter → 字段与权限校验 → 内容清洗与哈希 → SQLite/PostgreSQL 新闻底账。AKShare 在独立子进程中运行，避免阻塞整个服务。
-
-### 2. FinCUGE 新闻分析：让微调模型成为真正的产品能力
-
-平台复用现有 FinCUGE 微调模型，对新闻执行三项真实推理：
-
-| 任务 | 产品中的用途 |
+| 模块 | 实现能力 |
 |---|---|
-| 情绪分类 | 描述文本倾向，不解释成股票涨跌 |
-| 新闻领域分类 | 按财经领域筛选和组织信息 |
-| 主体抽取 | 找出新闻涉及的公司、机构等主体 |
+| 财经新闻中心 | RSS 定时/手动采集、AKShare 个股新闻实验源、来源与权限、正文版本、重复检测、模型分析 |
+| 语义检索 | BGE CPU 向量、精确词法与 RRF 混合召回、文件索引与 pgvector |
+| 企业监控 | 企业关注列表、多对多公司新闻关联、按代码串行批量采集、停用后历史保留 |
+| 财经事件中心 | 候选检测、双原文对照、人工确认/拒绝、事件时间线和覆盖评估 |
+| 热点主题中心 | 版本化别名、原文命中位置、相关事件分离、按原始发布时间趋势 |
+| AI 财经助手 | 受限工具调用、证据校验、会话回放、缺失拒答，不使用自由 SQL |
+| 证据研究板 | Claim Ledger、积极/压力/背景分栏、数值口径对照、信息缺口与不可变快照 |
+| 模拟评审 | 独立模拟规则、FinCUGE 分歧队列、过期正文隔离；不进入人工指标 |
+| 今日财经简报 | 确定性模板、五段内容、覆盖统计和真实来源引用 |
+| 人工评估工作台 | 情绪/领域/主体标签、终审、修订历史、正文过期保护、指标降级 |
+| 企业研究扩展 | EFDW 只读财务面板、MinerU 学术引用、固定证据研究报告 |
 
-原始材料和模型结果分开保存，附带模型版本、请求标识与处理状态。失败会显示原因，不用规则结果冒充模型结果。
-
-**实现：** FinCUGE 作为独立单实例 HTTP 服务运行；FastAPI 通过只读 Adapter 串行调用，避免重复加载模型。新环境未安装模型时可以浏览已有数据，但不能伪装成已完成新分析。
-
-### 3. 新闻检索与事件追踪：从“搜关键词”到“查发展过程”
-
-用户可以同时使用公司名、政策名等精确关键词和语义检索查找新闻。系统生成候选事件关联，展示报道时间线；只有经过确认的新闻才形成正式事件，避免仅因主题相似就强行合并。
-
-**实现：** BGE 中文向量 + 词法检索 + RRF 混合排序，支持时间、领域和公司过滤；向量索引带版本和新鲜度状态。事件候选与人工确认分开存储。
-
-### 4. 证据研究板：回答“有什么依据，还缺什么”
-
-选择关注公司和时间范围后，研究板将材料整理为：
-
-- **积极来源表述**：原文中出现的进展、增长或有利陈述。
-- **压力来源表述**：原文中出现的下降、风险或不利陈述。
-- **中性背景**：不强行判定正负的事实性材料。
-- **信息缺口**：缺少监管、行业、完整财务或来源独立性核查时明确提示。
-
-每条结论都可以展开查看 `claim_id`、原始 `evidence_id`、原文引用位置和来源链接。研究板还可比较不同报道中的数值：只有主体、指标、期间和单位可比时才判断差异，否则显示“不可比”，不武断判定谁真谁假。
-
-**实现：** `EvidenceRegistry` 统一登记证据，`Claim Ledger` 将结论绑定到精确 quote span，确定性规则组织研究视图；快照保存后生成 `board_id`，之后可以原样回放。
-
-### 5. AI 财经助手：先检索证据，再组织回答
-
-用户可以询问“某公司近期有哪些重要报道”“某个主题有什么进展”。Agent 根据问题调用新闻、事件、主题和详情工具，引用真实检索结果作答。
-
-工具无权执行任意 SQL，也不能凭空创建证据。系统会检查引用 ID 和原文片段；检索不到、索引过期或证据校验失败时，返回具体原因和修复入口，而不是生成看似完整的答案。
-
-**实现：** 受限工具注册与调用日志 → 混合检索 → EvidenceRegistry → 原子结论及引用校验 → 有来源回答。默认使用内部确定性工作流；外部大模型适配器默认关闭，启用后也只能提供待校验候选。
-
-### 6. 辅助研究能力
-
-- **主题中心**：别名归并、相关新闻、事件关联和按原始发布时间统计的趋势。
-- **今日简报**：按固定模板汇总真实新闻，所有条目保留来源。
-- **人工评估**：管理情绪、领域和主体标签，分开统计人工指标与模拟规则分歧。
-- **企业研究扩展**：可选接入 EFDW 只读财务数据和 MinerU 学术检索；学术参考不会被冒充成企业公告。
-
-## 工作原理
-
-```text
-RSS / AKShare / 用户材料
-          |
-          v
-来源、权限、时间、链接校验 --> 不合格材料拒绝入库并说明原因
-          |
-          v
-新闻底账：原始内容、来源元数据、内容哈希、公司关联
-          |
-          +----------------------+
-          |                      |
-          v                      v
-FinCUGE 单实例串行推理      BGE 向量与词法索引
-情绪 / 领域 / 主体           语义检索 / 候选事件
-          |                      |
-          +----------+-----------+
-                     |
-                     v
-        EvidenceRegistry + Claim Ledger
-       原始材料、模型输出、研究结论分层保存
-                     |
-          +----------+-----------+
-          |                      |
-          v                      v
-新闻 / 事件 / 主题 / 简报      Agent / 证据研究板
-          |                      |
-          +----------+-----------+
-                     |
-                     v
-       FastAPI 统一 API --> Next.js Web 产品
-```
-
-核心原则不是“让大模型自由研究”，而是：**采集、模型分析、事件判断和事实核验由可测试模块负责；Agent 负责理解任务、选择工具和整理已有证据。**
-
-### 一次公司研究的实际流程
-
-1. 用户添加公司名称和六位股票代码。
-2. 平台通过 AKShare 获取公开个股新闻，并保存来源链接和公司关联。
-3. FinCUGE 对每篇有效材料执行三项分析；BGE 同步建立检索索引。
-4. 用户打开研究板，选择公司与时间范围。
-5. 后端筛选直接关联材料，登记原始材料和模型证据，再生成带来源引用的结论。
-6. 数值对照检查主体、指标、期间和单位；不可比时保留差异但不判冲突。
-7. 页面同时展示积极、压力、背景和信息缺口，并保存可回放快照。
+三个常驻 RSS feed 为国家统计局「数据发布」「数据解读」和中国新闻网「财经新闻」。AKShare 个股新闻之外，已增加东方财富、富途牛牛、同花顺多频道适配器；财联社和新浪当前契约缺少逐篇原文链接，保留配置但禁止进入正式库。仅保存摘要或必要片段，**不代表全网新闻、完整正文或全文转载授权**。
 
 ## 快速开始
 
-环境要求：Python 3.13、Node.js 24。模型分析、BGE 索引、EFDW 和 MinerU 使用各自已有安装，不由本项目重复训练或自动下载大型模型。
+### 环境要求
+
+- Python 3.13、Node.js 24。
+- 使用 pgvector 或 PostgreSQL Repository 时，需要 PostgreSQL 16+ 与 pgvector。
+- 新增模型分析时，需要现有 FinCUGE 单 GPU HTTP 服务；一键启动默认复用或启动本地实例。
+- 构建或查询 BGE 索引时，需要 MinerU 独立 Python 环境。
+- 不需要 `.env`，不调用付费 API，不读取原项目凭据。
+
+### 克隆与安装
 
 ```bash
 git clone https://github.com/zhangyh066/finsight.git
 cd finsight
+
+python -m venv .venv
+./.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+
+cd web
+npm ci
+```
+
+Linux/macOS 使用 `.venv/bin/python`；Windows 使用 `.venv/Scripts/python.exe`。
+
+### 一键启动（推荐）
+
+完成克隆后，也可以跳过下面的手动安装，直接运行：
+
+```bash
 python scripts/start_finsight.py
 ```
 
-Windows 也可以双击 `scripts/start_finsight.bat`；Linux/macOS 可运行 `sh scripts/start_finsight.sh`。
+启动器会准备独立 Python 环境和普通前端依赖，构建 Web，然后启动 API 与产品页面并打开浏览器。优先使用项目 `.venv`，不会把全局 Python 版本误当成项目环境；没有可用的 Python 3.13 时会明确提示，不自动覆盖已有环境。默认只监听 `127.0.0.1`，使用 SQLite 和文件索引；不会自动下载模型、调用付费 API 或停止已有服务。
 
-启动器准备项目环境、构建前端并打开浏览器。默认使用 SQLite 和文件索引，只监听 `127.0.0.1`；已有健康 FinCUGE 实例会被复用。没有真实数据或可选依赖时，页面显示 `missing/partial`，不会生成演示新闻冒充真实采集结果。
+FinCUGE 默认使用 `--fincuge auto`：已有健康实例直接复用；发现本地安装时用原环境和离线模型文件启动；未安装时保留已有数据并明确降级。可用 `--fincuge off` 关闭，或用 `required` 要求模型必须就绪。`FIP_FINCUGE_ROOT` 配置安装目录，退出时只清理本次创建的进程。
+
+- Windows 可双击 `scripts/start_finsight.bat`。
+- Linux/macOS 可运行 `sh scripts/start_finsight.sh`。
+- `Ctrl+C` 会停止本次启动的 API 与 Web。
+- `--no-browser` 不打开浏览器，`--dev` 使用前端开发模式，`--skip-build` 复用已有生产构建。
+- `--smoke-test` 验证真实 API 与页面后自动停止，`--skip-install` 禁止自动安装依赖。
+- `--api-port` 与 `--web-port` 可更换端口；端口已占用时明确失败，不清理别人的进程。
+
+FinCUGE、EFDW、MinerU 和 PostgreSQL 仍按各自项目方式独立启动。未接入这些可选依赖时，页面展示真实的 `partial/missing` 状态，不生成替代数据。
+
+### 手动启动 API（可选）
+
+默认使用文件检索和 SQLite Repository，定时采集关闭：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 ./.venv/Scripts/python.exe -m uvicorn \
+  app.main:app --host 127.0.0.1 --port 8100
+```
+
+使用完整的 PostgreSQL 配置时，先按 [PostgreSQL 本地启动](docs/PostgreSQL本地启动.md) 检查 `pg_isready`，再运行：
+
+```bash
+FIP_FINSIGHT_SCHEDULE_ENABLED=true \
+FIP_FINSIGHT_COLLECT_INTERVAL_MINUTES=60 \
+FIP_FINSIGHT_SCHEDULER_STORE=postgres \
+FIP_FINSIGHT_BRIEFING_STORE=postgres \
+FIP_FINSIGHT_AGENT_STORE=postgres \
+FIP_FINSIGHT_TOPIC_STORE=postgres \
+FIP_FINSIGHT_RETRIEVAL_BACKEND=pgvector \
+PYTHONDONTWRITEBYTECODE=1 \
+./.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8100
+```
+
+### 启动产品前端
+
+```bash
+cd web
+npm run typecheck
+npm run build
+npm run start -- --hostname 127.0.0.1 --port 3000
+```
 
 | 入口 | 地址 |
 |---|---|
-| 产品首页 | `http://127.0.0.1:3000` |
+| 财经首页 | `http://127.0.0.1:3000` |
 | 新闻中心 | `http://127.0.0.1:3000/news` |
-| 证据研究板 | `http://127.0.0.1:3000/research` |
+| 事件中心 | `http://127.0.0.1:3000/events` |
+| 主题中心 | `http://127.0.0.1:3000/topics` |
+| 今日简报 | `http://127.0.0.1:3000/briefings` |
+| 人工评估 | `http://127.0.0.1:3000/evaluation` |
 | AI 财经助手 | `http://127.0.0.1:3000/agent` |
-| OpenAPI | `http://127.0.0.1:8100/docs` |
+| OpenAPI 文档 | `http://127.0.0.1:8100/docs` |
 
-**仓库不分发真实新闻数据库、模型或其他原项目。** 完整安装、可选依赖和配置见[文档索引](docs/README.md)与[外部依赖边界](docs/EXTERNAL_DEPENDENCIES.md)。
+Next 服务端默认请求 `http://127.0.0.1:8100`，可通过 `FINSIGHT_API_BASE_URL` 修改，浏览器不直接访问数据库。
 
-## 真实验证
+### 新采集后的维护
 
-2026-12-08 本机验收快照：
+```bash
+FIP_FINSIGHT_SCHEDULER_STORE=postgres \
+FIP_FINSIGHT_BRIEFING_STORE=postgres \
+FIP_FINSIGHT_AGENT_STORE=postgres \
+FIP_FINSIGHT_TOPIC_STORE=postgres \
+PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_refresh.py
+```
 
-- 346 条真实新闻全部完成 FinCUGE 分析，共 1,038 次有效推理，0 错误。
-- 346 条 BGE 当前索引，512 维；新闻检索、公司关联和 Agent 引用已跑通。
-- 宁德时代示例研究板使用 10 份直接材料，包含 20 条原始与模型证据、2 组数值对照和明确的信息缺口。
-- 后端 **353 项测试通过**；前端 TypeScript、Node 测试和生产构建通过；GitHub Actions 后端与前端 CI 均通过。
+刷新顺序：**待分析新闻 → BGE 索引 → pgvector → 主题 → 事件候选 → 业务迁移**。失败即停并返回结构化错误；没有待分析新闻时不会调用模型。Web 新闻中心的“完成待处理新闻”使用轻量核心流程，不强制要求 PostgreSQL；“仅重建新闻索引”可独立修复 `index_stale`，不调用 FinCUGE。
 
-这些是本地真实运行结果，不是线上覆盖承诺。模型推理成功不等于分类准确；人工金标尚未完成时，不报告人工 Macro-F1。
+采集宁德时代个股新闻实验数据：
 
-详细证据：[多源情报与研究板验收](docs/FinSight-证据研究板与多源情报第二十八阶段.md) · [多公司监控验收](docs/FinSight-多公司监控与AKShare第二十七阶段.md) · [API 说明](docs/API.md)。
+```bash
+PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_collect_stock_news.py --stock-code 300750
+```
 
-## 边界
+**真实数据库不随仓库分发。** 新环境从 `missing/partial` 状态开始，不会生成模拟新闻或财务值。
 
-- 当前只保存摘要或必要片段，来源数量有限，不能代表全网舆情或完整经营状况。
-- 情绪是模型对文本的判断，不是投资建议；积极和压力分栏不是企业评级。
-- 多来源表述一致不等于事实已独立证实；数值对照也不自动判断来源真假。
-- 财务数值只能来自 EFDW；MinerU 文献只作研究方法参考。
-- 当前适合本机研究、演示和二次开发；公网鉴权、TLS、限流及生产部署仍需另行完成。
+### 常用配置
 
-更多限制见[已知问题与数据限制](docs/已知问题与数据限制.md)，贡献方式见[贡献指南](CONTRIBUTING.md)。
+| 变量 | 默认值 | 用途 |
+|---|---|---|
+| `FIP_MINERU_ROOT` | 项目同级 `../mineru` | MinerU 独立环境根目录 |
+| `FIP_FINCUGE_BASE_URL` | `http://127.0.0.1:7860` | 原 FinCUGE 单实例地址 |
+| `FIP_FINCUGE_ROOT` | 项目同级 `../ai` | 可选 FinCUGE 本地安装根目录 |
+| `FIP_LLM_ENABLED` | `false` | 是否启用外部模型适配器；默认只用内部 Agent |
+| `FIP_DEEPSEEK_MODEL` | `deepseek-4.1-flash` | 外部启用时的默认模型 ID，可配置 |
+| `FIP_EFDW_BASE_URL` | `http://127.0.0.1:8000` | EFDW 只读服务地址 |
+| `FIP_FINSIGHT_PG_DSN` | `postgresql://postgres@127.0.0.1:5433/finsight` | 本机 PostgreSQL 连接 |
+| `FIP_FINSIGHT_RETRIEVAL_BACKEND` | `file` | `file` 或 `pgvector` |
+| `FIP_FINSIGHT_SCHEDULE_ENABLED` | `false` | 是否启用 RSS 定时采集 |
+| `FIP_FINSIGHT_COLLECT_INTERVAL_MINUTES` | `60` | 采集间隔，5–1440 分钟 |
+| `FIP_FINSIGHT_*_STORE` | `sqlite` | 各 Repository 独立选择 `sqlite/postgres` |
 
-## License
+## 技术架构
 
-本项目采用 [MIT License](LICENSE)。模型、第三方项目和新闻内容分别遵循各自许可与使用条款，详见 [NOTICE.md](NOTICE.md)。
+```text
+国家统计局 / 中国新闻网 RSS
+              |
+              v
+      固定 RSS Adapter
+              |
+              v
+       新闻采集与版本库
+              |
+      +-------+--------+
+      |                |
+      v                v
+FinCUGE 单 GPU     BGE CPU 独立子进程
+情绪/分类/主体     新闻向量与 manifest
+      |                |
+      |                +--> PostgreSQL + pgvector
+      |                         |
+      +------ 证据与来源 -------+------+
+                                |
+                    事件候选 / 主题 / 简报 / Agent
+                                |
+                          FastAPI 统一 API
+                                |
+                     Next.js Web / Streamlit
+```
+
+调度、简报、Agent 会话日志和主题已验证 PostgreSQL 运行时；其他业务 Repository 仍使用 SQLite，并通过显式迁移和分叉保护同步副本。
+
+| 层 | 技术 |
+|---|---|
+| 后端 | FastAPI、Pydantic、模块化单体、只读 Adapter |
+| 前端 | Next.js、React、TypeScript、服务端真实数据获取 |
+| 模型 | Qwen3-0.6B + 三个 LoRA、单 GPU HTTP 服务、串行推理 |
+| 检索 | BAAI/bge-small-zh-v1.5、CPU、RRF、pgvector |
+| 数据 | SQLite、PostgreSQL、版本化 JSON/JSONB、历史修订 |
+| 调度 | APScheduler、非重入锁、失败状态持久化 |
+| 测试 | pytest、Hypothesis 属性测试、Node 生成案例、真实只读验收、GitHub Actions |
+
+## 真实验收
+
+以下是 **2026-12-03 本机验收快照**，不是对外承诺的线上数据规模：
+
+| 项目 | 当前结果 |
+|---|---:|
+| 真实新闻 | 313 |
+| FinCUGE 有效推理 | 939 次，错误 0 |
+| BGE 新闻向量 | 313 条、512 维、CPU |
+| 主题关联 | 337 条 |
+| 事件候选 | 250 条：249 待核查、1 已确认 |
+| 人工新闻评审 | 0 条，Macro-F1 为 `null` |
+| 后端测试 | **237 passed** |
+| 前端 | TypeScript 与生产构建通过 |
+| GitHub Actions | backend / frontend 均为 `success` |
+
+CI 实际运行：[GitHub Actions #47076337572](https://github.com/zhangyh066/finsight/actions/runs/47076337572)。
+
+最新增量验收：后端 **353 项测试**，其中 29 项属性测试执行 580 个生成案例；前端动态 ID 测试执行 512 个生成案例。2026-12-08 最新真实验收包含宁德时代与平安银行、346 条新闻、1,038 次有效模型任务和 346 条当前索引。详见 [多公司关注与 AKShare](docs/FinSight-多公司监控与AKShare第二十七阶段.md) 与 [证据研究板与多源情报](docs/FinSight-证据研究板与多源情报第二十八阶段.md)。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
+
+详细证据见 [Scheduled 自动采集与刷新](docs/FinSight-Scheduled自动采集与刷新第二十三阶段.md)、[人工评估指南](docs/FinSight-人工评估闭环第十五阶段.md) 和 [事件评估口径](docs/FinSight-事件评估口径第十九阶段.md)。
+
+## 测试与发布质量
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 ./.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider
+./.venv/Scripts/python.exe -m pip check
+./.venv/Scripts/python.exe scripts/check_docs.py
+
+cd web
+npm run typecheck
+npm test
+npm run build
+npm audit --omit=dev
+```
+
+CI 在 push 和 pull request 时执行相同检查，不依赖 FinCUGE、EFDW、PostgreSQL、MinerU 或任何密钥。Fake Adapter 只用于单元测试，真实集成结果单独记录，不互相冒充。
+
+## 项目结构
+
+```text
+app/
+  adapters/          # EFDW、FinCUGE、MinerU 与材料存储
+  finsight/          # 新闻、检索、事件、主题、简报、Agent、评估和维护
+  services/          # 企业、证据、权限、覆盖、上传与健康检查
+  main.py            # FastAPI 入口
+  config.py          # 跨平台路径与后端配置
+scripts/             # 采集、分析、索引、迁移、评估、刷新和文档检查
+tests/               # 后端测试，外部系统使用明确 Fake 或临时数据
+web/                 # Next.js + React + TypeScript 产品前端
+ui/                  # 原 Streamlit 企业研究界面
+docs/                # 架构、API、限制、启动与真实验收记录
+.github/workflows/   # 后端与前端 CI
+```
+
+## Roadmap
+
+- **当前**：多源真实采集、FinCUGE 分析、企业关注与多对多关联、混合检索、Claim Ledger、数值口径对照、研究快照、候选复核、主题、简报、受限 Agent 和人工/模拟分账评估。
+- **下一阶段**：扩充合规来源、完成人工模型与事件评估、建立可比较的 Precision/Recall。
+- **后续工程**：评估其余 Repository 的 PostgreSQL 切换、备份恢复、鉴权、多实例锁和容器部署。
+
+## 数据与使用限制
+
+- 当前新闻来源有限，不能外推为全网舆情、企业完整经营情况或市场风险偏好。
+- 模型成功推理不代表分类准确；没有人工标签时不计算 Macro-F1。
+- 候选关联不等于同一事件，候选接受率不等于聚类准确率。
+- 财务数值只能来自 EFDW；NULL 不按 0 填补。
+- MinerU 学术文献仅作研究方法参考，不充当企业公告或近期事实。
+- ChainAtlas 不进入核心依赖，推断产业链关系不得作为真实供货事实。
+- 服务默认仅绑定 `127.0.0.1`；本机 PostgreSQL `trust` 配置禁止公网使用。
+- 当前没有经验证的 Docker 部署、生产鉴权或公网安全方案。
+
+完整限制见 [已知问题与数据限制](docs/已知问题与数据限制.md)。
+
+## 文档
+
+- [文档索引](docs/README.md)
+- [系统架构图](docs/架构图.md)
+- [API 说明](docs/API.md)
+- [PostgreSQL 本地启动](docs/PostgreSQL本地启动.md)
+- [备份与恢复](docs/备份与恢复.md)
+- [贡献与开发约束](CONTRIBUTING.md)
+- [GitHub 发布检查清单](docs/GitHub发布检查清单.md)
+- [外部依赖与安装边界](docs/EXTERNAL_DEPENDENCIES.md)
+
+欢迎通过 GitHub Issues 提交可复现的问题、数据边界问题和改进建议。提交前请先阅读 `CONTRIBUTING.md`。
+
+## License 与第三方声明
+
+本项目采用 [MIT License](LICENSE)。
+
+FinCUGE、EFDW、MinerU、BGE、Next.js、PostgreSQL、pgvector 和新闻内容分别受各自许可与使用条款约束，详见 [NOTICE.md](NOTICE.md)。本仓库不分发这些模型、原项目或新闻数据库。
