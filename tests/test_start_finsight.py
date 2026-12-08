@@ -131,3 +131,56 @@ def test_launcher_documents_only_local_http_ports():
     assert "start_finsight.py" in source
     assert (launcher.ROOT / "scripts" / "start_finsight.sh").is_file()
     assert launcher.HOST == "127.0.0.1"
+
+
+def test_existing_venv_is_used_even_when_launcher_python_is_old(tmp_path, monkeypatch):
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    monkeypatch.setattr(launcher.sys, "version_info", (3, 8, 1))
+    python = tmp_path / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.touch()
+    monkeypatch.setattr(launcher, "runtime_available", lambda value: value == str(python))
+    assert launcher.ensure_python(False) == str(python)
+
+
+def test_incompatible_existing_venv_is_not_overwritten(tmp_path, monkeypatch):
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    python = tmp_path / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.touch()
+    monkeypatch.setattr(launcher, "runtime_available", lambda value: False)
+    monkeypatch.setattr(launcher, "supported_python", lambda value: False)
+    monkeypatch.setattr(
+        launcher.subprocess, "run",
+        lambda *args, **kwargs: pytest.fail("不应通过安装或重建覆盖不兼容环境"),
+    )
+    with pytest.raises(launcher.StartupError, match="未自动覆盖"):
+        launcher.ensure_python(False)
+
+
+def test_old_host_can_use_an_explicit_python_313_launcher(tmp_path, monkeypatch):
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    monkeypatch.setattr(launcher.os, "name", "nt")
+    monkeypatch.setattr(launcher.sys, "version_info", (3, 8, 1))
+    monkeypatch.setattr(launcher.shutil, "which", lambda name: "py-launcher" if name == "py" else None)
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(launcher.subprocess, "run", run)
+    assert launcher.ensure_python(False) == str(tmp_path / ".venv" / "Scripts/python.exe")
+    assert calls[0][:2] == ["py-launcher", "-3.13"]
+    assert calls[1][2:4] == ["-m", "venv"]
+    assert calls[2][1:3] == ["-m", "pip"]
+
+
+def test_windows_and_unix_launchers_prefer_the_project_venv():
+    windows = (launcher.ROOT / "scripts" / "start_finsight.bat").read_text(encoding="utf-8")
+    unix = (launcher.ROOT / "scripts" / "start_finsight.sh").read_text(encoding="utf-8")
+    assert 'if exist ".venv\\Scripts\\python.exe"' in windows
+    assert windows.index('if exist ".venv\\Scripts\\python.exe"') < windows.index("py -3")
+    assert "if errorlevel 1" in windows
+    assert "%errorlevel%" not in windows
+    assert '.venv/bin/python' in unix

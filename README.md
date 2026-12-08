@@ -76,7 +76,7 @@ Linux/macOS 使用 `.venv/bin/python`；Windows 使用 `.venv/Scripts/python.exe
 python scripts/start_finsight.py
 ```
 
-启动器会准备独立 Python 环境和普通前端依赖，构建 Web，然后启动 API 与产品页面并打开浏览器。默认只监听 `127.0.0.1`，使用 SQLite 和文件索引；不会自动下载模型、调用付费 API 或停止已有服务。
+启动器会准备独立 Python 环境和普通前端依赖，构建 Web，然后启动 API 与产品页面并打开浏览器。优先使用项目 `.venv`，不会把全局 Python 版本误当成项目环境；没有可用的 Python 3.13 时会明确提示，不自动覆盖已有环境。默认只监听 `127.0.0.1`，使用 SQLite 和文件索引；不会自动下载模型、调用付费 API 或停止已有服务。
 
 - Windows 可双击 `scripts/start_finsight.bat`。
 - Linux/macOS 可运行 `sh scripts/start_finsight.sh`。
@@ -217,7 +217,7 @@ FinCUGE 单 GPU     BGE CPU 独立子进程
 
 CI 实际运行：[GitHub Actions #47076337572](https://github.com/zhangyh066/finsight/actions/runs/47076337572)。
 
-后续性能与测试更新：后端 **288 项测试**，其中 27 项属性测试执行 540 个生成案例；前端动态 ID 测试执行 512 个生成案例。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
+后续性能与测试更新：后端 **292 项测试**，其中 27 项属性测试执行 540 个生成案例；前端动态 ID 测试执行 512 个生成案例。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
 
 详细证据见 [Scheduled 自动采集与刷新](docs/FinSight-Scheduled自动采集与刷新第二十三阶段.md)、[人工评估指南](docs/FinSight-人工评估闭环第十五阶段.md) 和 [事件评估口径](docs/FinSight-事件评估口径第十九阶段.md)。
 

@@ -133,8 +133,8 @@ npm run start -- --hostname 127.0.0.1 --port 3000
 python scripts/start_finsight.py
 ```
 
-Windows 可双击 `scripts/start_finsight.bat`，Linux/macOS 可运行 `sh scripts/start_finsight.sh`。启动器只使用 Python 标准库完成启动管理，按需准备普通 Python/Node 依赖，构建前端，并启动 FastAPI 和 Next.js。默认只监听 `127.0.0.1`，不读取 `.env`，不自动下载模型或调用付费 API。
+Windows 可双击 `scripts/start_finsight.bat`，Linux/macOS 可运行 `sh scripts/start_finsight.sh`。启动器只使用 Python 标准库完成启动管理，优先复用项目 `.venv`，全局 Python 版本不同不会阻止使用有效的项目环境。按需准备普通 Python/Node 依赖，构建前端，并启动 FastAPI 和 Next.js。默认只监听 `127.0.0.1`，不读取 `.env`，不自动下载模型或调用付费 API。
 
 支持 `--dev`、`--skip-build`、`--skip-install`、`--no-browser`、`--smoke-test`、`--api-port` 和 `--web-port`。端口冲突时不会停止已有进程；`Ctrl+C` 或冒烟测试结束会清理本次创建的子进程。
 
-真实验收结果：19 项启动生命周期测试通过；生产模式下 API 返回 200、健康状态为 `partial`、Web 返回 200。外部依赖未全部就绪不会被隐藏。冒烟测试与浏览器预览结束后，8100 和 3000 端口均已释放。
+真实验收结果：23 项启动生命周期测试通过；生产模式下 API 返回 200、健康状态为 `partial`、Web 返回 200。外部依赖未全部就绪不会被隐藏。冒烟测试与浏览器预览结束后，8100 和 3000 端口均已释放。

@@ -60,7 +60,16 @@ def check_ports(api_port: int, web_port: int) -> None:
 
 def runtime_available(python: str) -> bool:
     return subprocess.run(
-        [python, "-c", "import fastapi, uvicorn, httpx"],
+        [python, "-c", "import sys; assert sys.version_info >= (3, 13); import fastapi, uvicorn, httpx"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode == 0
+
+
+def supported_python(python: str) -> bool:
+    return subprocess.run(
+        [python, "-c", "import sys; assert sys.version_info >= (3, 13)"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -68,21 +77,37 @@ def runtime_available(python: str) -> bool:
 
 
 def ensure_python(skip_install: bool) -> str:
-    if sys.version_info < (3, 13):
-        raise StartupError("FinSight 需要 Python 3.13 或更高版本")
     environment = ROOT / ".venv"
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if python.is_file():
         if runtime_available(str(python)):
             return str(python)
+        if not supported_python(str(python)):
+            raise StartupError("项目 .venv 不是 Python 3.13 或更高版本；未自动覆盖，请修复该环境")
         if skip_install:
             raise StartupError("项目 .venv 缺少 FastAPI、Uvicorn 或 httpx；请去掉 --skip-install 安装依赖")
     elif skip_install:
         if runtime_available(sys.executable):
             return sys.executable
-        raise StartupError("缺少 FastAPI、Uvicorn 或 httpx；请先安装 requirements.txt，或去掉 --skip-install")
+        raise StartupError("需要 Python 3.13 及运行依赖；请先安装，或去掉 --skip-install")
     else:
-        subprocess.run([sys.executable, "-m", "venv", str(environment)], cwd=ROOT, check=True)
+        bootstrap = [sys.executable]
+        if sys.version_info < (3, 13):
+            alternative = shutil.which("python3.13")
+            if alternative:
+                bootstrap = [alternative]
+            elif os.name == "nt" and shutil.which("py"):
+                bootstrap = [shutil.which("py"), "-3.13"]
+            else:
+                raise StartupError("未找到 Python 3.13；未自动下载 Python 或覆盖现有环境")
+        if subprocess.run(
+            [*bootstrap, "-c", "import sys; assert sys.version_info >= (3, 13)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode != 0:
+            raise StartupError("未找到 Python 3.13；请安装后重试，或先修复项目 .venv")
+        subprocess.run([*bootstrap, "-m", "venv", str(environment)], cwd=ROOT, check=True)
     if not skip_install:
         subprocess.run(
             [str(python), "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")],
