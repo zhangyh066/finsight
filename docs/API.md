@@ -454,3 +454,71 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 返回指定简报的完整内容、覆盖统计、证据和限制；不存在返回 404。
 
 真实验收见 `docs/FinSight-今日简报第九阶段.md`。
+
+
+## FinSight 个股新闻与核心维护
+
+### `POST /api/finsight/stock-news/collections`
+
+请求：
+
+```json
+{"stock_code": "300750", "limit": 100}
+```
+
+通过 AKShare `stock_news_em` 获取东方财富聚合的真实个股新闻。保留上游 `文章来源`、发布时间、原始链接和必要摘要片段；`source_id=feed_id=eastmoney_stock_news`，`source_type=aggregated_news`。缺少标题、文章来源或链接的记录不会入库，不使用聚合平台冒充原始发布者。相同 URL 幂等更新，内容重复不推断首发或来源独立。
+
+该接口是实验性数据接入，不是东方财富官方开放授权 API，也不承诺全文、历史完整性或上游持续可用。`limit` 为 1–100。空结果不生成替代新闻；部分失败返回 `partial` 和逐项错误。
+
+### `POST /api/finsight/maintenance/refresh`
+
+执行本机核心维护：全部待分析新闻 → BGE 索引 → 主题 → 事件候选。失败即停并返回各步骤状态，不强制迁移 PostgreSQL。FinCUGE 未启动时，分析步骤失败，后续步骤不会假装完成。事件候选仍需人工复核。
+
+### `POST /api/finsight/retrieval/rebuild`
+
+只重建当前新闻清单对应的 BGE 文件索引，不调用 FinCUGE 或外部 LLM。用于修复 `index_stale`；构建失败返回 HTTP 503，不保留成功假象。
+
+上述采集和维护操作在本机 API 进程内防重入，冲突返回 HTTP 409。
+
+
+## FinSight 多公司关注与批量采集
+
+### `PUT /api/finsight/companies/{stock_code}`
+
+新增、更新或恢复关注企业。路径为六位股票代码，请求：
+
+```json
+{"display_name": "宁德时代", "enabled": true}
+```
+
+企业 ID 为 `cn_share:<六位代码>`。`display_name` 是用户提供的原文匹配别名，不表示 EFDW 已核验。已有历史关联不会因名称更新或停用而删除。
+
+### `GET /api/finsight/companies?include_disabled=false`
+
+返回关注企业和去重后的关联新闻数。默认只返回启用项；`include_disabled=true` 包含已停用项。
+
+### `DELETE /api/finsight/companies/{stock_code}`
+
+停用关注项，不删除新闻或 `company_news` 关联。可通过 PUT 恢复。
+
+### `GET /api/finsight/companies/{stock_code}/news`
+
+返回企业与新闻的多对多关联。每项包含：
+
+- `query_stock_code`：本次上游查询代码。
+- `matched_alias`：原文实际命中的名称或代码。
+- `match_type`：`company_name`、`stock_code` 或 `upstream_only`。
+- `first_collected_at / last_collected_at`：首次和最近采集时间。
+- `news`：原始材料、真实文章来源和链接。
+
+同一新闻可关联多家企业。`upstream_only` 没有原文直接命中，不得作为 Agent 的企业直接证据。
+
+### `POST /api/finsight/companies/collections`
+
+```json
+{"stock_code": null, "limit": 10}
+```
+
+`stock_code` 为代码时只采集该关注企业；为 `null` 时按股票代码顺序串行采集全部启用企业。`limit` 为每家 1–100 条。单家失败不取消后续公司，返回 `company_count / succeeded_count / failed_count`、各公司 CollectionRun 和逐项错误。
+
+用户主动设置的 `limit` 截断不算失败，与上游、元数据和存储错误分开。采集后仍需 `/maintenance/refresh` 完成 FinCUGE、索引、主题与事件候选；不会自动并发调用模型。

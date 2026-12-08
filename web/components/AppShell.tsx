@@ -13,6 +13,7 @@ const navigation = [
     label: "阅读",
     links: [
       { href: "/news", label: "财经新闻" },
+      { href: "/companies", label: "企业监控" },
       { href: "/topics", label: "热点主题" },
       { href: "/briefings", label: "今日简报" },
     ],

@@ -177,6 +177,77 @@ class AnalysisBatchRequest(BaseModel):
     news_id: str | None = Field(default=None, pattern=r"^news:[0-9a-f]{24}$")
 
 
+class StockNewsCollectionRequest(BaseModel):
+    stock_code: str = Field(pattern=r"^\d{6}$")
+    limit: int = Field(default=100, ge=1, le=100)
+
+
+class CompanyWatchRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=100)
+    enabled: bool = True
+
+    @field_validator("display_name")
+    @classmethod
+    def display_name_not_blank(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("企业名称不能为空")
+        return value
+
+
+class CompanyWatchItem(BaseModel):
+    company_id: str = Field(pattern=r"^cn_share:\d{6}$")
+    stock_code: str = Field(pattern=r"^\d{6}$")
+    display_name: str = Field(min_length=1, max_length=100)
+    name_source: Literal["stock_code", "user_provided"] = "user_provided"
+    enabled: bool = True
+    created_at: datetime
+    updated_at: datetime
+    news_count: int = Field(default=0, ge=0)
+
+
+class CompanyNewsItem(BaseModel):
+    company_id: str = Field(pattern=r"^cn_share:\d{6}$")
+    news_id: str = Field(pattern=r"^news:[0-9a-f]{24}$")
+    query_stock_code: str = Field(pattern=r"^\d{6}$")
+    matched_alias: str | None = None
+    match_type: Literal["company_name", "stock_code", "upstream_only"]
+    first_collected_at: datetime
+    last_collected_at: datetime
+    news: NewsItem
+
+
+class CompanyNewsResponse(BaseModel):
+    status: Literal["available", "missing"]
+    company: CompanyWatchItem
+    items: list[CompanyNewsItem]
+    total: int
+    limit: int
+    offset: int
+    limitations: list[str]
+
+
+class CompanyCollectionRequest(BaseModel):
+    stock_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+    limit: int = Field(default=100, ge=1, le=100)
+
+
+class CompanyCollectionBatch(BaseModel):
+    batch_id: str
+    status: Literal["available", "partial", "error"]
+    started_at: datetime
+    finished_at: datetime
+    company_count: int = Field(ge=0)
+    succeeded_count: int = Field(ge=0)
+    failed_count: int = Field(ge=0)
+    inserted_count: int = Field(ge=0)
+    updated_count: int = Field(ge=0)
+    unchanged_count: int = Field(ge=0)
+    runs: list[CollectionRun]
+    errors: list[str]
+    limitations: list[str]
+
+
 class NewsAnalysisResponse(BaseModel):
     news_id: str
     current_input_hash: str | None

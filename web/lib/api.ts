@@ -252,6 +252,7 @@ export interface FinSightStats {
 export interface AnalysisStats {
   news_total: number;
   fully_analyzed_news_count: number;
+  partially_analyzed_news_count: number;
   unanalyzed_news_count: number;
   fully_analyzed_by_feed: Record<string, number>;
   task_success_count: number;
@@ -268,6 +269,77 @@ export interface RetrievalStatus {
   dimensions: number | null;
   device: string;
   current: boolean;
+  limitations: string[];
+}
+
+export interface CollectionRun {
+  run_id: string;
+  status: "available" | "partial" | "error";
+  fetched_count: number;
+  accepted_count: number;
+  inserted_count: number;
+  updated_count: number;
+  unchanged_count: number;
+  skipped_count: number;
+  errors: string[];
+  limitations: string[];
+}
+
+export interface MaintenanceStep {
+  name: string;
+  status: "available" | "partial" | "error";
+  duration_ms: number;
+  error?: string;
+}
+
+export interface MaintenanceReport {
+  status: "available" | "partial" | "error";
+  completed: boolean;
+  steps: MaintenanceStep[];
+  limitations: string[];
+}
+
+export interface CompanyWatchItem {
+  company_id: string;
+  stock_code: string;
+  display_name: string;
+  name_source: "stock_code" | "user_provided";
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+  news_count: number;
+}
+
+export interface CompanyNewsItem {
+  company_id: string;
+  news_id: string;
+  query_stock_code: string;
+  matched_alias: string | null;
+  match_type: "company_name" | "stock_code" | "upstream_only";
+  first_collected_at: string;
+  last_collected_at: string;
+  news: NewsItem;
+}
+
+export interface CompanyNewsResponse {
+  status: DataStatus;
+  company: CompanyWatchItem;
+  items: CompanyNewsItem[];
+  total: number;
+  limitations: string[];
+}
+
+export interface CompanyCollectionBatch {
+  batch_id: string;
+  status: "available" | "partial" | "error";
+  company_count: number;
+  succeeded_count: number;
+  failed_count: number;
+  inserted_count: number;
+  updated_count: number;
+  unchanged_count: number;
+  runs: CollectionRun[];
+  errors: string[];
   limitations: string[];
 }
 

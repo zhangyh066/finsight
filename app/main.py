@@ -62,6 +62,7 @@ from app.orchestrator import ResearchOrchestrator
 from app.research_agent import ResearchAgent
 from app.finsight.briefing_store import BriefingRepository, PostgresBriefingRepository
 from app.finsight.briefings import FinSightBriefingService
+from app.finsight.company_store import CompanyRepository
 from app.finsight.agent import FinSightAgent
 from app.finsight.agent_store import AgentRepository, PostgresAgentRepository
 from app.finsight.agent_tools import AgentTools
@@ -572,6 +573,7 @@ def ask_research_agent(research_input: ResearchAskRequest):
 
 
 finsight_store = SQLiteFinSightStore(settings.finsight_db_path)
+finsight_companies = CompanyRepository(finsight_store)
 finsight_fetcher = HttpxFeedFetcher(settings.finsight_http_timeout_seconds)
 if settings.finsight_scheduler_store == "postgres":
     scheduler_repository = PostgresSchedulerRepository(settings.finsight_pg_dsn)
@@ -611,6 +613,7 @@ finsight_agent = FinSightAgent(
     agent_repository,
     AgentTools(finsight_store, finsight_retrieval, finsight_events),
     utc_now,
+    companies=finsight_companies,
 )
 if settings.finsight_topic_store == "postgres":
     topic_repository = PostgresTopicRepository(finsight_store, TOPIC_DEFINITIONS, settings.finsight_pg_dsn)
@@ -648,4 +651,5 @@ app.include_router(create_finsight_router(
     finsight_briefings,
     scheduler=finsight_scheduler,
     evaluation=finsight_evaluation,
+    companies=finsight_companies,
 ))

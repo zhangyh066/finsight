@@ -52,8 +52,9 @@ FastAPI 默认地址为 `http://127.0.0.1:8100`，可用 `FINSIGHT_API_BASE_URL`
 ## 页面
 
 - `/`：数据覆盖、最新新闻、主题和已复核事件。
-- `/news`：新闻搜索与来源筛选。
+- `/news`：新闻搜索与来源筛选、AKShare 个股新闻采集、FinCUGE 待处理状态、核心维护与独立索引重建。
 - `/news/[id]`：原始材料、FinCUGE 输出、模型版本、来源与处理记录。
+- `/companies`：企业关注列表、多公司串行采集、停用恢复与公司新闻命中依据。
 - `/events`：已复核事件、候选筛选、双原文对照、人工接受/拒绝复核，以及带小样本降级的评审覆盖指标。
 - `/events/[id]`：事件时间线、复核依据和历史版本。
 - `/topics`：主题与数量边界。
@@ -62,6 +63,11 @@ FastAPI 默认地址为 `http://127.0.0.1:8100`，可用 `FINSIGHT_API_BASE_URL`
 - `/evaluation`：真实人工评审队列、独立标签表单、模型对照、修订状态和指标；不自动填充金标。
 - `/agent`：多工具研究问答、结论、证据、未知项和工具轨迹。
 - `/api/agent`：仅允许 question/top_k 的同源 Agent 转发。
+- `/api/stock-news`：六位股票代码的 AKShare 实验采集转发。
+- `/api/companies`：关注企业新增、名称更新、恢复与停用转发。
+- `/api/company-collections`：单家或全部启用企业的串行采集转发。
+- `/api/maintenance`：FinCUGE、索引、主题和事件候选核心维护转发。
+- `/api/retrieval`：独立 BGE 索引重建转发。
 - `/api/evaluation/review`：仅允许人工评审字段的同源提交，保留 FastAPI 校验状态。
 - `/api/evaluation/metrics`：同源只读获取真实人工评估指标。
 - `/api/events/review`：候选确认/拒绝的同源转发，保留 FastAPI 校验状态。

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.finsight.agent import AgentPlanner, FinSightAgent
 from app.finsight.agent_store import AgentRepository
 from app.finsight.agent_tools import AgentError, AgentTools
+from app.finsight.company_store import CompanyRepository
 from app.finsight.event_store import EventRepository
 from app.finsight.events import FinSightEventService
 from app.finsight.models import AgentAskRequest, AgentClaim, EventCandidate, RetrievalHit, RetrievalResponse
@@ -38,6 +39,10 @@ class FakeRetrieval:
         elif "利润" in query:
             selected = [record for record in records if "利润" in record.title]
             lexical = 2
+            semantic = 0.8
+        elif "平安银行" in query:
+            selected = [record for record in records if "000001" in f"{record.title}\n{record.content}"]
+            lexical = len(selected)
             semantic = 0.8
         elif "宁德时代" in query:
             selected = records[:1]
@@ -176,6 +181,21 @@ def test_low_score_semantic_neighbors_do_not_support_company_conclusion(tmp_path
     assert response.unknowns
 
 
+def test_watchlist_company_name_also_matches_its_stock_code(tmp_path):
+    agent, _, _ = build_agent(tmp_path)
+    bank_news = make_news(
+        "bank-flow", "银行行业资金流向日报", "资金流向摘要只保留证券代码 000001，公司名称已被截断。"
+    )
+    agent.tools.news.upsert(bank_news)
+    companies = CompanyRepository(agent.tools.news)
+    companies.register("000001", "平安银行")
+    agent.companies = companies
+    response = agent.run(AgentAskRequest(question="平安银行近期经营怎么样？"))
+    assert response.status == "partial"
+    assert [item.title for item in response.evidence] == [bank_news.title]
+    assert response.coverage.result_count == 1
+
+
 def test_compare_news_returns_deterministic_differences(tmp_path):
     agent, records, _ = build_agent(tmp_path)
     response = agent.run(AgentAskRequest(
@@ -240,4 +260,7 @@ def test_tool_failure_returns_error_without_claims(tmp_path):
     assert response.claims == []
     assert response.errors
     assert response.tool_trace[0].status == "error"
+    assert "新闻索引已过期" in response.direct_answer
+    assert "新闻中心重建索引" in response.direct_answer
+    assert "工具执行或证据校验失败" not in response.direct_answer
     assert agent.repository.get(response.session_id).status == "error"

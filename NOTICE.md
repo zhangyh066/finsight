@@ -18,6 +18,7 @@ Users must review the licenses and usage terms of these projects and models when
 ## News and document content
 
 - RSS sources currently configured are the National Bureau of Statistics of China and China News Service.
+- AKShare `stock_news_em` is an optional experimental collector for Eastmoney aggregated stock-news records. AKShare is open-source software, but this does not make upstream news content open-licensed or grant redistribution rights. Original publisher fields and source URLs are preserved; the collector is not represented as an official Eastmoney API.
 - Content is stored as feed-provided excerpts or necessary excerpts with source URLs and collection metadata.
 - `excerpt_only` does not imply permission for full-text redistribution, commercial use, or redistribution of source databases.
 - MinerU academic documents are research references, not company announcements or independent proof of company events.

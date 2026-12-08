@@ -20,16 +20,20 @@ class MaintenanceStep:
     timeout_seconds: int = 600
 
 
-STEPS = (
+CORE_STEPS = (
     MaintenanceStep(
         "analysis", "finsight_analyze.py",
         ("--all-pending", "--chunk-size", "20", "--max-batches", "50"),
         timeout_seconds=10800,
     ),
     MaintenanceStep("index", "finsight_build_index.py", timeout_seconds=1800),
-    MaintenanceStep("vector", "finsight_migrate_postgres.py"),
     MaintenanceStep("topics", "finsight_build_topics.py"),
     MaintenanceStep("events", "finsight_detect_events.py"),
+)
+STEPS = (
+    *CORE_STEPS[:2],
+    MaintenanceStep("vector", "finsight_migrate_postgres.py"),
+    *CORE_STEPS[2:],
     MaintenanceStep("business", "finsight_migrate_business_postgres.py"),
 )
 
@@ -121,11 +125,11 @@ def summary(step: MaintenanceStep, payload):
     }
 
 
-def run_maintenance(runner=run_script):
+def run_maintenance(runner=run_script, steps=STEPS):
     started_at = utc_now()
     started = time.monotonic()
     records = []
-    for step in STEPS:
+    for step in steps:
         step_started = time.monotonic()
         try:
             payload = runner(step)

@@ -11,6 +11,7 @@ import sys
 import time
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -40,6 +41,7 @@ def arguments(argv=None):
     parser.add_argument("--skip-build", action="store_true", help="复用已有生产构建")
     parser.add_argument("--skip-install", action="store_true", help="缺少依赖时直接失败，不自动安装")
     parser.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
+    parser.add_argument("--fincuge", choices=("auto", "off", "required"), default="auto")
     parser.add_argument("--smoke-test", action="store_true", help="验证 API 与 Web 后自动停止")
     return parser.parse_args(argv)
 
@@ -60,7 +62,7 @@ def check_ports(api_port: int, web_port: int) -> None:
 
 def runtime_available(python: str) -> bool:
     return subprocess.run(
-        [python, "-c", "import sys; assert sys.version_info >= (3, 13); import fastapi, uvicorn, httpx"],
+        [python, "-c", "import sys; assert sys.version_info >= (3, 13); import fastapi, uvicorn, httpx, akshare"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -223,6 +225,82 @@ class Service:
             self.log_handle.close()
 
 
+def fincuge_ready(base_url: str) -> bool:
+    try:
+        response = httpx.get(
+            f"{base_url.rstrip('/')}/api/health", timeout=2, trust_env=False
+        )
+        return response.status_code == 200 and response.json().get("ok") is True
+    except (httpx.HTTPError, ValueError, OSError):
+        return False
+
+
+def wait_for_fincuge(base_url: str, service: Service, timeout_seconds: int = 180) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if service.process.poll() is not None:
+            raise StartupError(
+                f"FinCUGE 启动失败，退出码 {service.process.returncode}；日志：{service.display_log_path}"
+            )
+        if fincuge_ready(base_url):
+            return
+        time.sleep(0.5)
+    raise StartupError(f"等待 FinCUGE 模型就绪超时；日志：{service.display_log_path}")
+
+
+def ensure_fincuge(mode: str, environment: dict[str, str], services: list[Service]) -> str:
+    if mode == "off":
+        return "disabled"
+    base_url = environment.get("FIP_FINCUGE_BASE_URL", "http://127.0.0.1:7860").rstrip("/")
+    parsed = urlsplit(base_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise StartupError("FIP_FINCUGE_BASE_URL 必须是不含凭据的 HTTP/HTTPS 地址")
+    if fincuge_ready(base_url):
+        print("FinCUGE 已有健康实例，直接复用，不重复加载模型。", flush=True)
+        return "reused"
+    if parsed.hostname not in {"127.0.0.1", "localhost"}:
+        if mode == "required":
+            raise StartupError("远程 FinCUGE 不可用；启动器不会擅自启动远程服务")
+        print("FinCUGE 远程地址当前不可用；保留已有数据，平台按 partial 启动。", flush=True)
+        return "unavailable"
+
+    root = Path(environment.get("FIP_FINCUGE_ROOT", str(ROOT.parent / "ai"))).expanduser().resolve()
+    python = root / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file():
+        python = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file() or not (root / "webui.py").is_file():
+        if mode == "required":
+            raise StartupError("未找到 FinCUGE 本地环境；请配置 FIP_FINCUGE_ROOT，或改用 --fincuge auto/off")
+        print("未发现 FinCUGE 本地安装；保留已有分析，新增模型任务将显示不可用。", flush=True)
+        return "not_installed"
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    with socket.socket() as connection:
+        occupied = connection.connect_ex((HOST, port)) == 0
+    if occupied:
+        raise StartupError(
+            f"端口 {port} 已有进程，但 FinCUGE 健康检查未通过；未重复启动或停止该进程"
+        )
+    model_environment = environment.copy()
+    model_environment.update({
+        "HF_HOME": str(root / "hf"),
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "HF_DATASETS_OFFLINE": "1",
+        "TOKENIZERS_PARALLELISM": "false",
+    })
+    service = Service(
+        "fincuge",
+        [str(python), "-u", str(root / "webui.py"), "--host", HOST, "--port", str(port)],
+        model_environment,
+        root,
+    )
+    services.append(service)
+    wait_for_fincuge(base_url, service)
+    print("FinCUGE 已启动并通过模型就绪检查；单实例串行推理。", flush=True)
+    return "started"
+
+
 def run(argv=None) -> int:
     args = arguments(argv)
     check_ports(args.api_port, args.web_port)
@@ -240,7 +318,9 @@ def run(argv=None) -> int:
     api_url = f"http://{HOST}:{args.api_port}"
     web_url = f"http://{HOST}:{args.web_port}"
     services = []
+    fincuge_state = "disabled"
     try:
+        fincuge_state = ensure_fincuge(args.fincuge, environment, services)
         api = Service(
             "api",
             [python, "-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(args.api_port)],
@@ -267,6 +347,10 @@ def run(argv=None) -> int:
                 "api_health_status": health.get("status", "unknown"),
                 "web_http_status": web_status,
                 "mode": "development" if args.dev else "production",
+                "fincuge_launch": fincuge_state,
+                "fincuge_ready": fincuge_ready(environment.get(
+                    "FIP_FINCUGE_BASE_URL", "http://127.0.0.1:7860"
+                )),
             }, ensure_ascii=False), flush=True)
             return 0
         if not args.no_browser:

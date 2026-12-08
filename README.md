@@ -32,8 +32,9 @@ FinSight 面向研究、产品演示和二次开发，**不是自动荐股工具
 
 | 模块 | 实现能力 |
 |---|---|
-| 财经新闻中心 | RSS 定时/手动采集、来源与权限、正文版本、重复检测、模型分析 |
+| 财经新闻中心 | RSS 定时/手动采集、AKShare 个股新闻实验源、来源与权限、正文版本、重复检测、模型分析 |
 | 语义检索 | BGE CPU 向量、精确词法与 RRF 混合召回、文件索引与 pgvector |
+| 企业监控 | 企业关注列表、多对多公司新闻关联、按代码串行批量采集、停用后历史保留 |
 | 财经事件中心 | 候选检测、双原文对照、人工确认/拒绝、事件时间线和覆盖评估 |
 | 热点主题中心 | 版本化别名、原文命中位置、相关事件分离、按原始发布时间趋势 |
 | AI 财经助手 | 受限工具调用、证据校验、会话回放、缺失拒答，不使用自由 SQL |
@@ -41,7 +42,7 @@ FinSight 面向研究、产品演示和二次开发，**不是自动荐股工具
 | 人工评估工作台 | 情绪/领域/主体标签、终审、修订历史、正文过期保护、指标降级 |
 | 企业研究扩展 | EFDW 只读财务面板、MinerU 学术引用、固定证据研究报告 |
 
-三个当前 feed 为国家统计局「数据发布」「数据解读」和中国新闻网「财经新闻」。仅保存摘要或必要片段，**不代表全网新闻或完整正文**。
+三个常驻 feed 为国家统计局「数据发布」「数据解读」和中国新闻网「财经新闻」。另有 AKShare `stock_news_em` 个股新闻实验源，可按六位股票代码采集东方财富聚合的真实新闻摘要、文章来源与链接。仅保存摘要或必要片段，**不代表全网新闻、完整正文或全文转载授权**。
 
 ## 快速开始
 
@@ -49,7 +50,7 @@ FinSight 面向研究、产品演示和二次开发，**不是自动荐股工具
 
 - Python 3.13、Node.js 24。
 - 使用 pgvector 或 PostgreSQL Repository 时，需要 PostgreSQL 16+ 与 pgvector。
-- 新增模型分析时，需要现有 FinCUGE 单 GPU HTTP 服务。
+- 新增模型分析时，需要现有 FinCUGE 单 GPU HTTP 服务；一键启动默认复用或启动本地实例。
 - 构建或查询 BGE 索引时，需要 MinerU 独立 Python 环境。
 - 不需要 `.env`，不调用付费 API，不读取原项目凭据。
 
@@ -77,6 +78,8 @@ python scripts/start_finsight.py
 ```
 
 启动器会准备独立 Python 环境和普通前端依赖，构建 Web，然后启动 API 与产品页面并打开浏览器。优先使用项目 `.venv`，不会把全局 Python 版本误当成项目环境；没有可用的 Python 3.13 时会明确提示，不自动覆盖已有环境。默认只监听 `127.0.0.1`，使用 SQLite 和文件索引；不会自动下载模型、调用付费 API 或停止已有服务。
+
+FinCUGE 默认使用 `--fincuge auto`：已有健康实例直接复用；发现本地安装时用原环境和离线模型文件启动；未安装时保留已有数据并明确降级。可用 `--fincuge off` 关闭，或用 `required` 要求模型必须就绪。`FIP_FINCUGE_ROOT` 配置安装目录，退出时只清理本次创建的进程。
 
 - Windows 可双击 `scripts/start_finsight.bat`。
 - Linux/macOS 可运行 `sh scripts/start_finsight.sh`。
@@ -142,7 +145,13 @@ FIP_FINSIGHT_TOPIC_STORE=postgres \
 PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_refresh.py
 ```
 
-刷新顺序：**待分析新闻 → BGE 索引 → pgvector → 主题 → 事件候选 → 业务迁移**。失败即停并返回结构化错误；没有待分析新闻时不会调用模型。
+刷新顺序：**待分析新闻 → BGE 索引 → pgvector → 主题 → 事件候选 → 业务迁移**。失败即停并返回结构化错误；没有待分析新闻时不会调用模型。Web 新闻中心的“完成待处理新闻”使用轻量核心流程，不强制要求 PostgreSQL；“仅重建新闻索引”可独立修复 `index_stale`，不调用 FinCUGE。
+
+采集宁德时代个股新闻实验数据：
+
+```bash
+PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_collect_stock_news.py --stock-code 300750
+```
 
 **真实数据库不随仓库分发。** 新环境从 `missing/partial` 状态开始，不会生成模拟新闻或财务值。
 
@@ -152,6 +161,7 @@ PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_refresh.py
 |---|---|---|
 | `FIP_MINERU_ROOT` | 项目同级 `../mineru` | MinerU 独立环境根目录 |
 | `FIP_FINCUGE_BASE_URL` | `http://127.0.0.1:7860` | 原 FinCUGE 单实例地址 |
+| `FIP_FINCUGE_ROOT` | 项目同级 `../ai` | 可选 FinCUGE 本地安装根目录 |
 | `FIP_EFDW_BASE_URL` | `http://127.0.0.1:8000` | EFDW 只读服务地址 |
 | `FIP_FINSIGHT_PG_DSN` | `postgresql://postgres@127.0.0.1:5433/finsight` | 本机 PostgreSQL 连接 |
 | `FIP_FINSIGHT_RETRIEVAL_BACKEND` | `file` | `file` 或 `pgvector` |
@@ -217,7 +227,7 @@ FinCUGE 单 GPU     BGE CPU 独立子进程
 
 CI 实际运行：[GitHub Actions #47076337572](https://github.com/zhangyh066/finsight/actions/runs/47076337572)。
 
-后续性能与测试更新：后端 **292 项测试**，其中 27 项属性测试执行 540 个生成案例；前端动态 ID 测试执行 512 个生成案例。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
+最新增量验收：后端 **327 项测试**，其中 28 项属性测试执行 560 个生成案例；前端动态 ID 测试执行 512 个生成案例。2026-12-08 多公司真实验收包含宁德时代与平安银行、340 条新闻、1,020 次有效模型任务和 340 条当前索引，详见 [多公司关注与 AKShare](docs/FinSight-多公司监控与AKShare第二十七阶段.md)。PostgreSQL 主题构建的同口径基准、适用边界和复现方式见 [主题运行时与性能测试](docs/FinSight-PostgreSQL主题运行时第二十六阶段.md)。
 
 详细证据见 [Scheduled 自动采集与刷新](docs/FinSight-Scheduled自动采集与刷新第二十三阶段.md)、[人工评估指南](docs/FinSight-人工评估闭环第十五阶段.md) 和 [事件评估口径](docs/FinSight-事件评估口径第十九阶段.md)。
 
@@ -256,7 +266,7 @@ docs/                # 架构、API、限制、启动与真实验收记录
 
 ## Roadmap
 
-- **当前**：真实采集、模型分析、混合检索、候选复核、主题、简报、受限 Agent 和人工评估框架。
+- **当前**：真实采集、FinCUGE 分析、企业关注列表与多对多关联、串行批量采集、混合检索、候选复核、主题、简报、受限 Agent 和人工评估框架。
 - **下一阶段**：扩充合规来源、完成人工模型与事件评估、建立可比较的 Precision/Recall。
 - **后续工程**：评估其余 Repository 的 PostgreSQL 切换、备份恢复、鉴权、多实例锁和容器部署。
 

@@ -184,3 +184,99 @@ def test_windows_and_unix_launchers_prefer_the_project_venv():
     assert "if errorlevel 1" in windows
     assert "%errorlevel%" not in windows
     assert '.venv/bin/python' in unix
+
+
+
+def test_fincuge_defaults_to_auto_and_can_be_disabled():
+    assert launcher.arguments([]).fincuge == "auto"
+    assert launcher.arguments(["--fincuge", "off"]).fincuge == "off"
+    assert launcher.arguments(["--fincuge", "required"]).fincuge == "required"
+
+
+def test_existing_fincuge_is_reused_without_starting_or_stopping_it(monkeypatch):
+    monkeypatch.setattr(launcher, "fincuge_ready", lambda url: True)
+    services = []
+    assert launcher.ensure_fincuge("auto", {}, services) == "reused"
+    assert services == []
+
+
+def test_fincuge_off_does_not_probe_or_start_a_service(monkeypatch):
+    monkeypatch.setattr(
+        launcher, "fincuge_ready", lambda url: pytest.fail("off 模式不应探测或启动")
+    )
+    assert launcher.ensure_fincuge("off", {}, []) == "disabled"
+
+
+def test_missing_local_fincuge_degrades_only_in_auto_mode(tmp_path, monkeypatch):
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    monkeypatch.setattr(launcher, "fincuge_ready", lambda url: False)
+    environment = {"FIP_FINCUGE_BASE_URL": "http://127.0.0.1:7860"}
+    assert launcher.ensure_fincuge("auto", environment, []) == "not_installed"
+    with pytest.raises(launcher.StartupError, match="未找到 FinCUGE"):
+        launcher.ensure_fincuge("required", environment, [])
+
+
+def test_local_fincuge_uses_its_own_environment_and_offline_model_files(tmp_path, monkeypatch):
+    root = tmp_path / "model-repo"
+    python = root / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.touch()
+    (root / "webui.py").touch()
+    monkeypatch.setattr(launcher, "fincuge_ready", lambda url: False)
+    waits = []
+    monkeypatch.setattr(launcher, "wait_for_fincuge", lambda url, service: waits.append(service))
+
+    class FakeService:
+        def __init__(self, name, command, environment, cwd):
+            self.name = name
+            self.command = command
+            self.environment = environment
+            self.cwd = cwd
+
+    monkeypatch.setattr(launcher, "Service", FakeService)
+    services = []
+    with socket.socket() as probe:
+        probe.bind((launcher.HOST, 0))
+        port = probe.getsockname()[1]
+    environment = {
+        "FIP_FINCUGE_ROOT": str(root),
+        "FIP_FINCUGE_BASE_URL": f"http://127.0.0.1:{port}",
+    }
+    assert launcher.ensure_fincuge("auto", environment, services) == "started"
+    assert len(services) == len(waits) == 1
+    service = services[0]
+    assert service.command[0] == str(python)
+    assert service.cwd == root
+    assert service.environment["HF_HUB_OFFLINE"] == "1"
+    assert service.environment["TRANSFORMERS_OFFLINE"] == "1"
+    assert service.environment["HF_HOME"] == str(root / "hf")
+
+
+def test_unhealthy_occupied_fincuge_port_never_starts_a_second_instance(tmp_path, monkeypatch):
+    root = tmp_path / "model-repo"
+    python = root / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.touch()
+    (root / "webui.py").touch()
+    monkeypatch.setattr(launcher, "fincuge_ready", lambda url: False)
+    monkeypatch.setattr(
+        launcher, "Service", lambda *args: pytest.fail("不应启动第二个 FinCUGE 实例")
+    )
+    with socket.socket() as listener:
+        listener.bind((launcher.HOST, 0))
+        port = listener.getsockname()[1]
+        listener.listen()
+        environment = {
+            "FIP_FINCUGE_ROOT": str(root),
+            "FIP_FINCUGE_BASE_URL": f"http://127.0.0.1:{port}",
+        }
+        with pytest.raises(launcher.StartupError, match="未重复启动或停止"):
+            launcher.ensure_fincuge("auto", environment, [])
+
+
+def test_remote_fincuge_is_never_started_locally(monkeypatch):
+    monkeypatch.setattr(launcher, "fincuge_ready", lambda url: False)
+    environment = {"FIP_FINCUGE_BASE_URL": "https://models.example.com"}
+    assert launcher.ensure_fincuge("auto", environment, []) == "unavailable"
+    with pytest.raises(launcher.StartupError, match="远程 FinCUGE"):
+        launcher.ensure_fincuge("required", environment, [])

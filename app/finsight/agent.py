@@ -32,8 +32,9 @@ class AgentPlanner:
         "比亚迪": ["比亚迪", "002594"],
     }
 
-    def __init__(self, now):
+    def __init__(self, now, entity_aliases=None):
         self.now = now
+        self.entity_aliases = self.ENTITY_ALIASES if entity_aliases is None else entity_aliases
 
     def time_range(self, question):
         local = self.now.astimezone(ZoneInfo("Asia/Shanghai"))
@@ -80,12 +81,12 @@ class AgentPlanner:
         if news_ids:
             return {"intent": "news_detail", "news_id": news_ids[0], "start_at": start, "end_at": end, "scope": scope}
         query = self.clean_query(question)
-        required_terms = [
+        required_terms = list(dict.fromkeys(
             alias
-            for aliases in self.ENTITY_ALIASES.values()
+            for aliases in self.entity_aliases.values()
+            if any(candidate.casefold() in question.casefold() for candidate in aliases)
             for alias in aliases
-            if alias.casefold() in question.casefold()
-        ]
+        ))
         if "经营" in query:
             subject = query.split("经营", 1)[0].strip(" 。？?。")
             if subject and subject not in required_terms:
@@ -102,12 +103,22 @@ class AgentPlanner:
 
 
 class FinSightAgent:
-    def __init__(self, repository, tools, now):
+    def __init__(self, repository, tools, now, companies=None):
         self.repository = repository
         self.tools = tools
         self.now = now
+        self.companies = companies
         self.max_tool_calls = 4
         self.max_seconds = 30
+
+    def entity_aliases(self):
+        aliases = {
+            name: list(values) for name, values in AgentPlanner.ENTITY_ALIASES.items()
+        }
+        if self.companies is not None:
+            for company in self.companies.list(include_disabled=True):
+                aliases[company.display_name] = [company.display_name, company.stock_code]
+        return aliases
 
     @staticmethod
     def _claim(text, claim_type, evidence_ids, quote=None, rule_id=None):
@@ -176,7 +187,7 @@ class FinSightAgent:
         created_at = self.now()
         session_id = uuid4().hex
         self.repository.start(session_id, request.question, created_at)
-        planner = AgentPlanner(created_at)
+        planner = AgentPlanner(created_at, self.entity_aliases())
         plan = planner.plan(request.question)
         traces = []
         evidence = []
@@ -383,10 +394,18 @@ class FinSightAgent:
                 status = "partial"
         except AgentError as exc:
             status = "error"
-            direct_answer = "工具执行或证据校验失败，未生成无依据回答。"
+            detail = str(exc)
+            if "index_stale" in detail:
+                direct_answer = "新闻索引已过期，未使用旧证据回答。请前往新闻中心重建索引后重试。"
+                unknowns.append("采集清单已经变化，需要先重建 BGE 新闻索引")
+            elif "index_missing" in detail:
+                direct_answer = "新闻索引尚未建立。请前往新闻中心构建索引后重试。"
+                unknowns.append("缺少可用于正式检索的 BGE 新闻索引")
+            else:
+                direct_answer = "工具执行或证据校验失败，未生成无依据回答。"
+                unknowns.append("本次回答失败，请检查工具日志和缺失材料")
             claims = []
             errors.append(f"{exc.code}: {exc}")
-            unknowns.append("本次回答失败，请检查工具日志和缺失材料")
         response = AgentResponse(
             session_id=session_id,
             question=request.question,

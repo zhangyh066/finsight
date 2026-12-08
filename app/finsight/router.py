@@ -1,13 +1,19 @@
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 
 from app.finsight.agent import FinSightAgent
 from app.finsight.analysis import FinSightAnalysisService
+from app.finsight.companies import FinSightCompanyService
+from app.finsight.company_store import CompanyRepository
 from app.finsight.event_store import EventError
 from app.finsight.evaluation_service import EvaluationError
 from app.finsight.ingestion import FinSightIngestionService
+from app.finsight.maintenance import CORE_STEPS, run_maintenance
+from app.finsight.stock_news import AkShareStockNewsService
 from app.finsight.models import (
     AgentAskRequest,
     AgentResponse,
@@ -19,6 +25,11 @@ from app.finsight.models import (
     AnalysisStats,
     CandidateRun,
     CollectionRun,
+    CompanyCollectionBatch,
+    CompanyCollectionRequest,
+    CompanyNewsResponse,
+    CompanyWatchItem,
+    CompanyWatchRequest,
     EventCandidate,
     EventDetail,
     EventEvaluationReport,
@@ -38,6 +49,7 @@ from app.finsight.models import (
     SchedulerRunResult,
     SchedulerStatus,
     SourceConfig,
+    StockNewsCollectionRequest,
     TopicBuildRun,
     TopicDetail,
     TopicSummary,
@@ -60,11 +72,27 @@ def _utc(value: datetime | None) -> datetime | None:
 
 def create_finsight_router(
     store, fetcher, analyzer=None, retrieval=None, events=None, agent=None,
-    topics=None, briefings=None, scheduler=None, evaluation=None,
+    topics=None, briefings=None, scheduler=None, evaluation=None, stock_news=None,
+    companies=None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/finsight", tags=["finsight"])
     ingestion = FinSightIngestionService(store, fetcher)
+    company_repository = companies or CompanyRepository(store)
+    stock_ingestion = stock_news or AkShareStockNewsService(
+        store, companies=company_repository
+    )
+    company_service = FinSightCompanyService(company_repository, stock_ingestion)
     analysis = FinSightAnalysisService(store, analyzer) if analyzer is not None else None
+    operation_lock = threading.Lock()
+
+    @contextmanager
+    def exclusive_operation():
+        if not operation_lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="另一项采集或维护任务正在执行，请稍后重试")
+        try:
+            yield
+        finally:
+            operation_lock.release()
 
     def records():
         return store.list(limit=100000)
@@ -76,9 +104,73 @@ def create_finsight_router(
     @router.post("/collections/{feed_id}", response_model=CollectionRun)
     def collect(feed_id: str):
         try:
-            return ingestion.collect(feed_id)
+            with exclusive_operation():
+                return ingestion.collect(feed_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="未配置的 feed") from exc
+
+    @router.post("/stock-news/collections", response_model=CollectionRun)
+    def collect_stock_news(request: StockNewsCollectionRequest):
+        with exclusive_operation():
+            return stock_ingestion.collect(request.stock_code, request.limit)
+
+    @router.get("/companies", response_model=list[CompanyWatchItem])
+    def list_companies(include_disabled: bool = False):
+        return company_repository.list(include_disabled=include_disabled)
+
+    @router.put("/companies/{stock_code}", response_model=CompanyWatchItem)
+    def register_company(
+        request: CompanyWatchRequest,
+        stock_code: str = Path(pattern=r"^\d{6}$"),
+    ):
+        return company_repository.register(
+            stock_code, request.display_name, enabled=request.enabled
+        )
+
+    @router.delete("/companies/{stock_code}", response_model=CompanyWatchItem)
+    def disable_company(stock_code: str = Path(pattern=r"^\d{6}$")):
+        try:
+            return company_repository.disable(stock_code)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="关注企业不存在") from exc
+
+    @router.get("/companies/{stock_code}/news", response_model=CompanyNewsResponse)
+    def company_news(
+        stock_code: str = Path(pattern=r"^\d{6}$"),
+        limit: int = Query(default=30, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+    ):
+        company = company_repository.get(stock_code)
+        if company is None:
+            raise HTTPException(status_code=404, detail="关注企业不存在")
+        items = company_repository.news(stock_code, limit=limit, offset=offset)
+        return CompanyNewsResponse(
+            status="available" if items else "missing",
+            company=company,
+            items=items,
+            total=company_repository.news_count(stock_code),
+            limit=limit,
+            offset=offset,
+            limitations=[
+                "企业关联来自关注代码、用户提供的名称或上游查询关系，不等于企业事实已核实。",
+                "upstream_only 表示原文未直接命中代码或名称，Agent 不得把它当成该企业直接证据。",
+            ],
+        )
+
+    @router.post("/companies/collections", response_model=CompanyCollectionBatch)
+    def collect_companies(request: CompanyCollectionRequest):
+        try:
+            with exclusive_operation():
+                return company_service.collect(request.stock_code, request.limit)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="关注企业不存在，请先加入关注列表") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/maintenance/refresh")
+    def refresh_core_pipeline():
+        with exclusive_operation():
+            return run_maintenance(steps=CORE_STEPS)
 
     @router.get("/collections", response_model=list[CollectionRun])
     def collections(limit: int = Query(default=20, ge=1, le=100)):
@@ -149,11 +241,12 @@ def create_finsight_router(
         if analysis is None:
             raise HTTPException(status_code=503, detail="FinCUGE Analyzer 未配置")
         try:
-            return analysis.run(
-                feed_id=request.feed_id,
-                limit=request.limit,
-                news_id=request.news_id,
-            )
+            with exclusive_operation():
+                return analysis.run(
+                    feed_id=request.feed_id,
+                    limit=request.limit,
+                    news_id=request.news_id,
+                )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="feed 或新闻不存在") from exc
 
@@ -224,6 +317,17 @@ def create_finsight_router(
         if retrieval is None:
             raise HTTPException(status_code=503, detail="BGE Retrieval 未配置")
         return retrieval.status(records())
+
+    @router.post("/retrieval/rebuild", response_model=RetrievalStatus)
+    def rebuild_retrieval():
+        if retrieval is None:
+            raise HTTPException(status_code=503, detail="BGE Retrieval 未配置")
+        try:
+            with exclusive_operation():
+                retrieval.build(records())
+                return retrieval.status(records())
+        except RetrievalError as exc:
+            raise HTTPException(status_code=503, detail=f"索引重建失败：{exc}") from exc
 
     @router.get("/retrieval/search", response_model=RetrievalResponse)
     def retrieval_search(

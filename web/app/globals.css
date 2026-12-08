@@ -264,6 +264,32 @@ h1, h2, h3, .stat-value, .topic-count {
 .mt-2 { margin-top: 16px; }
 .mt-3 { margin-top: 24px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.operations-panel { margin-bottom: 26px; }
+.operations-status { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 12px 0 18px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.operations-status strong { margin-right: 4px; color: var(--ink); font-size: 18px; }
+.operations-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; margin-top: 20px; }
+.operations-actions { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 10px; }
+.operations-actions p { flex-basis: 100%; margin: 0; }
+.stock-code-input { max-width: 150px; font-family: ui-monospace, Consolas, monospace; }
+.news-filter { margin: 24px 0; }
+.company-controls { margin-bottom: 28px; }
+.company-register { display: grid; grid-template-columns: minmax(130px, .45fr) minmax(220px, 1fr) auto; gap: 14px; align-items: end; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.company-collection-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 18px 0; }
+.company-collection-controls .field-label { margin: 0; }
+.company-limit { width: 82px; }
+.company-list { margin-top: 20px; border-top: 1px solid var(--line); }
+.company-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(90px, .35fr) minmax(220px, 1fr); gap: 18px; align-items: center; padding: 17px 10px; border-bottom: 1px solid var(--line); }
+.company-row.selected { background: #e5ece6; box-shadow: inset 3px 0 var(--cobalt); }
+.company-identity { min-width: 0; }
+.company-identity h3 { margin: 5px 0 2px; color: var(--ink); font-size: 18px; }
+.company-count strong { display: block; color: var(--ink); font-size: 23px; }
+.company-count span { color: var(--muted); font-size: 11px; }
+.company-actions { display: flex; flex-wrap: wrap; gap: 8px 13px; justify-content: flex-end; }
+.text-button { padding: 0; border: 0; background: transparent; font-size: 12px; font-weight: 650; }
+.danger-link { color: var(--danger); }
+.company-news-item { margin-bottom: 20px; }
+.association-badge { display: inline-block; margin-bottom: 6px; padding: 3px 8px; border-radius: 4px; color: var(--jade); background: var(--success-bg); font-size: 11px; }
+.association-upstream_only { color: var(--amber); background: var(--warning-bg); }
 
 @media (max-width: 1100px) {
   .app-sidebar { width: 196px; }
@@ -288,6 +314,11 @@ h1, h2, h3, .stat-value, .topic-count {
   .home-hero { grid-template-columns: 1fr; gap: 28px; }
   .hero-description { max-width: 700px; }
   .home-layout { grid-template-columns: 1fr; }
+  .operations-grid { grid-template-columns: 1fr; }
+  .company-register { grid-template-columns: minmax(130px, .45fr) minmax(220px, 1fr); }
+  .company-register .button { grid-column: 1 / -1; justify-self: start; }
+  .company-row { grid-template-columns: minmax(0, 1.3fr) minmax(80px, .3fr); }
+  .company-actions { grid-column: 1 / -1; justify-content: flex-start; }
   .home-topics .topic-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
   .two-column { grid-template-columns: 1fr; }
   .evaluation-layout { grid-template-columns: 1fr; }
@@ -312,7 +343,10 @@ h1, h2, h3, .stat-value, .topic-count {
   .stat-card { padding: 14px 10px; }
   .stat-card:nth-child(odd) { border-left: 0; }
   .stat-card:nth-child(n+3) { border-top: 1px solid var(--line); }
-  .three-column, .detail-grid, .candidate-sources, .review-controls, .review-label-grid, .review-task { grid-template-columns: 1fr; }
+  .three-column, .detail-grid, .candidate-sources, .review-controls, .review-label-grid, .review-task, .company-register, .company-row { grid-template-columns: 1fr; }
+  .company-actions { grid-column: auto; }
+  .company-collection-controls { align-items: stretch; flex-direction: column; }
+  .company-collection-controls .button { width: 100%; }
   .home-topics .topic-grid { grid-template-columns: 1fr; }
   .news-card-topline, .news-actions, .section-header { flex-direction: column; align-items: flex-start; }
   .feed-id { max-width: 100%; text-align: left; }
