@@ -27,7 +27,11 @@ class BgeNewsRetrieval:
     @staticmethod
     def manifest(records) -> str:
         identity = sorted((record.news_id, record.content_hash) for record in records)
-        payload = json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
+        payload = json.dumps(
+            {"format": "snapshot-record-v2", "records": identity},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def _run(self, payload: dict) -> dict:
@@ -89,6 +93,7 @@ class BgeNewsRetrieval:
             "feed_id": record.feed_id,
             "published_at": record.published_at.isoformat() if record.published_at else None,
             "content_scope": record.content_scope,
+            "snapshot_record": record.model_dump(mode="json"),
         } for record in records]
         payload = {
             "action": "build",
@@ -124,10 +129,15 @@ class BgeNewsRetrieval:
                 model_name=meta["model_name"],
                 dimensions=meta["dimensions"],
                 current=current_match,
+                snapshot_created_at=meta.get("created_at"),
+                snapshot_complete=True,
                 limitations=[
                     "索引仅覆盖构建时的 FinSight 新闻，不是 MinerU 学术索引或全网新闻。",
                     "BGE 在独立 CPU 子进程中运行，不调用 LLM。",
-                ] if current_match else ["新闻清单已变化，旧索引禁止用于正式检索，请重新构建。"],
+                ] if current_match else [
+                    "新闻清单已变化；当前指针保留最后一次成功构建的快照，可查询但不代表最新采集。",
+                    "Agent 只使用快照内嵌证据；旧格式快照缺少内嵌记录时仍需先重建一次。",
+                ],
             )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return RetrievalStatus(
@@ -136,11 +146,13 @@ class BgeNewsRetrieval:
             )
 
     def search(self, records, query, top_k=5, feed_id=None, source_id=None,
-               published_after=None, published_before=None) -> RetrievalResponse:
+               published_after=None, published_before=None, require_current=False) -> RetrievalResponse:
+        expected_manifest = self.manifest(records)
         payload = {
             "action": "search",
             "allowed_root": str(self.allowed_root),
-            "expected_manifest_hash": self.manifest(records),
+            "expected_manifest_hash": expected_manifest,
+            "require_current": require_current,
             "query": query,
             "top_k": top_k,
             "feed_id": feed_id,
@@ -150,14 +162,29 @@ class BgeNewsRetrieval:
         }
         with self._lock:
             result = self._run(payload)
+        snapshot_current = result.get("snapshot_current", result["manifest_hash"] == expected_manifest)
+        snapshot_created_at = result.get("snapshot_created_at")
         limitations = [
             "语义相似和词法命中只用于候选检索，不证明事实相关、同一事件或因果关系。",
-            "结果来自当前 FinSight 新闻索引和 feed 摘要，不代表全网覆盖。",
+            (
+                "结果来自当前 FinSight 新闻索引和 feed 摘要，不代表全网覆盖。"
+                if snapshot_current else
+                "新闻清单已有更新，本次结果来自最后一次成功索引快照，不包含尚未重建的采集或正文变化。"
+            ),
             "score 是 RRF 排名分，不是概率；semantic_score 是 BGE 余弦相似度。",
         ]
+        if not snapshot_current:
+            limitations.append(
+                f"本次绑定索引快照 {result['manifest_hash']}；构建时间：{snapshot_created_at or '旧格式未记录'}。"
+            )
         if result.get("lexical_hit_count") == 0:
             limitations.append("本次没有精确词法命中，结果仅为语义近邻，不能作为精确事实证据。")
         return RetrievalResponse(
-            **{key: value for key, value in result.items() if key != "llm_called"},
+            **{
+                key: value for key, value in result.items()
+                if key not in {"llm_called", "snapshot_current", "snapshot_created_at"}
+            },
+            snapshot_current=snapshot_current,
+            snapshot_created_at=snapshot_created_at,
             limitations=limitations,
         )

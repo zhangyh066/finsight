@@ -37,3 +37,12 @@ class ResearchBoardRepository:
                 "SELECT response_json FROM research_boards WHERE board_id=?", (board_id,)
             ).fetchone()
         return ResearchBoardResponse.model_validate_json(row["response_json"]) if row else None
+
+    def list(self, company_id: str, limit: int = 50) -> list[ResearchBoardResponse]:
+        with self.store._connection() as connection:
+            rows = connection.execute(
+                "SELECT response_json FROM research_boards WHERE company_id=? "
+                "ORDER BY created_at DESC,board_id DESC LIMIT ?",
+                (company_id, limit),
+            ).fetchall()
+        return [ResearchBoardResponse.model_validate_json(row["response_json"]) for row in rows]

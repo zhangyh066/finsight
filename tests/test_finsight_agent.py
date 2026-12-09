@@ -340,3 +340,95 @@ def test_conversation_api_replays_turns_in_chronological_order(tmp_path):
     assert turns[0]["session_id"] == first["session_id"]
     assert turns[1]["parent_session_id"] == first["session_id"]
     assert turns[1]["resolved_question"]
+
+
+def test_stale_snapshot_agent_uses_embedded_record_not_current_content(tmp_path):
+    agent, records, _ = build_agent(tmp_path)
+    original = next(record for record in records if "人工智能" in record.title)
+    changed = original.model_copy(update={
+        "title": "当前正文不应混入历史快照",
+        "content": "更新后的当前正文",
+        "content_hash": "f" * 64,
+    })
+    agent.tools.news.upsert(changed)
+
+    class SnapshotRetrieval:
+        def search(self, *args, **kwargs):
+            return RetrievalResponse(
+                status="available",
+                query="人工智能",
+                hits=[RetrievalHit(
+                    news_id=original.news_id,
+                    title=original.title,
+                    original_url=original.original_url,
+                    source_id=original.source_id,
+                    feed_id=original.feed_id,
+                    published_at=original.published_at,
+                    score=0.03,
+                    semantic_score=0.9,
+                    lexical_score=3,
+                    recall_sources="vector+lexical",
+                    excerpt=original.content,
+                    content_scope=original.content_scope,
+                    model_name="fixture-bge",
+                    snapshot_record=original,
+                )],
+                manifest_hash="b" * 64,
+                model_name="fixture-bge",
+                retrieval_method="hybrid_rrf",
+                lexical_hit_count=1,
+                vector_candidate_count=1,
+                snapshot_current=False,
+                snapshot_created_at=NOW,
+                limitations=[],
+            )
+
+    agent.tools.retrieval = SnapshotRetrieval()
+    response = agent.run(AgentAskRequest(question="人工智能有哪些新闻？"))
+    assert response.status == "partial"
+    assert response.coverage.index_current is False
+    assert response.coverage.index_manifest_hash == "b" * 64
+    assert response.evidence[0].text == f"{original.title}\n{original.content}"
+    assert "当前正文不应混入历史快照" not in response.evidence[0].text
+    assert "历史索引快照" in response.direct_answer
+
+
+def test_legacy_stale_snapshot_never_falls_back_to_current_record(tmp_path):
+    agent, records, _ = build_agent(tmp_path)
+    original = records[0]
+
+    class LegacySnapshotRetrieval:
+        def search(self, *args, **kwargs):
+            return RetrievalResponse(
+                status="available",
+                query="人工智能",
+                hits=[RetrievalHit(
+                    news_id=original.news_id,
+                    title=original.title,
+                    original_url=original.original_url,
+                    source_id=original.source_id,
+                    feed_id=original.feed_id,
+                    published_at=original.published_at,
+                    score=0.03,
+                    semantic_score=0.9,
+                    lexical_score=3,
+                    recall_sources="vector+lexical",
+                    excerpt=original.content,
+                    content_scope=original.content_scope,
+                    model_name="fixture-bge",
+                )],
+                manifest_hash="b" * 64,
+                model_name="fixture-bge",
+                retrieval_method="hybrid_rrf",
+                lexical_hit_count=1,
+                vector_candidate_count=1,
+                snapshot_current=False,
+                limitations=[],
+            )
+
+    agent.tools.retrieval = LegacySnapshotRetrieval()
+    response = agent.run(AgentAskRequest(question="人工智能有哪些新闻？"))
+    assert response.status == "error"
+    assert response.claims == []
+    assert response.evidence == []
+    assert "快照内嵌证据" in response.direct_answer

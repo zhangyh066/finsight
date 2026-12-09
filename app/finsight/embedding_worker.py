@@ -151,7 +151,7 @@ class EmbeddingWorker:
         current = json.loads(pointer.read_text(encoding="utf-8"))
         manifest = self._manifest(current.get("version", ""))
         expected = self._manifest(request["expected_manifest_hash"])
-        if manifest != expected:
+        if manifest != expected and request.get("require_current"):
             raise ValueError("index_stale")
         meta, documents, matrix = self._load_version(root, manifest)
         query = str(request.get("query", "")).strip()
@@ -234,6 +234,7 @@ class EmbeddingWorker:
                 "excerpt": document["text"],
                 "content_scope": document["content_scope"],
                 "model_name": meta["model_name"],
+                "snapshot_record": document.get("snapshot_record"),
             })
         return {
             "status": "available" if hits else "missing",
@@ -244,6 +245,8 @@ class EmbeddingWorker:
             "retrieval_method": "hybrid_rrf",
             "lexical_hit_count": len(lexical_order),
             "vector_candidate_count": len(selected),
+            "snapshot_current": manifest == expected,
+            "snapshot_created_at": meta.get("created_at"),
             "llm_called": False,
         }
 

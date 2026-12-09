@@ -459,6 +459,8 @@ class RetrievalStatus(BaseModel):
     dimensions: int | None = None
     device: Literal["cpu"] = "cpu"
     current: bool = False
+    snapshot_created_at: datetime | None = None
+    snapshot_complete: bool = False
     limitations: list[str]
 
 
@@ -476,6 +478,7 @@ class RetrievalHit(BaseModel):
     excerpt: str
     content_scope: str
     model_name: str
+    snapshot_record: NewsItem | None = Field(default=None, exclude=True)
 
 
 class RetrievalResponse(BaseModel):
@@ -487,6 +490,8 @@ class RetrievalResponse(BaseModel):
     retrieval_method: Literal["hybrid_rrf"]
     lexical_hit_count: int = 0
     vector_candidate_count: int = 0
+    snapshot_current: bool = True
+    snapshot_created_at: datetime | None = None
     limitations: list[str]
 
 
@@ -672,6 +677,8 @@ class AgentCoverage(BaseModel):
     end_at: datetime | None = None
     scope: str
     index_manifest_hash: str | None = None
+    index_current: bool | None = None
+    index_created_at: datetime | None = None
     lexical_hit_count: int | None = None
     max_semantic_score: float | None = None
     result_count: int = 0
@@ -731,6 +738,58 @@ class ResearchBoardRequest(BaseModel):
     limit: int = Field(default=20, ge=1, le=50)
     comparison_limit: int = Field(default=10, ge=0, le=30)
     include_low_relevance: bool = False
+
+    @model_validator(mode="after")
+    def time_range_is_ordered(self):
+        if (
+            self.published_after and self.published_before
+            and self.published_after > self.published_before
+        ):
+            raise ValueError("开始时间不能晚于截止时间")
+        return self
+
+
+class ResearchBoardSummary(BaseModel):
+    board_id: str = Field(pattern=r"^board:[0-9a-f]{32}$")
+    company_id: str
+    stock_code: str
+    company_name: str
+    question: str
+    status: Literal["available", "partial", "missing"]
+    created_at: datetime
+    published_after: datetime | None = None
+    published_before: datetime | None = None
+    material_count: int = Field(ge=0)
+    input_manifest_hash: str
+
+
+class ResearchSnapshotCompareRequest(BaseModel):
+    before_board_id: str = Field(pattern=r"^board:[0-9a-f]{32}$")
+    after_board_id: str = Field(pattern=r"^board:[0-9a-f]{32}$")
+
+
+class ResearchMaterialRevision(BaseModel):
+    evidence_id: str
+    before: EvidenceItem
+    after: EvidenceItem
+
+
+class ResearchSnapshotDiffResponse(BaseModel):
+    status: Literal["available"] = "available"
+    before: ResearchBoardSummary
+    after: ResearchBoardSummary
+    added_materials: list[EvidenceItem]
+    removed_materials: list[EvidenceItem]
+    changed_materials: list[ResearchMaterialRevision]
+    added_claims: list[AtomicClaim]
+    removed_claims: list[AtomicClaim]
+    new_unknowns: list[AtomicClaim]
+    absent_unknowns: list[AtomicClaim]
+    unchanged_material_count: int = Field(ge=0)
+    unchanged_claim_count: int = Field(ge=0)
+    unchanged_unknown_count: int = Field(ge=0)
+    changes_detected: bool
+    limitations: list[str]
 
 
 class ResearchCompareRequest(BaseModel):

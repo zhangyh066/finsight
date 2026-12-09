@@ -46,7 +46,11 @@ def main():
             )
     verification = postgres.verify(manifest, news_ids[0])
     print(json.dumps({
-        "status": "available" if verification["top1_matches"] else "error",
+        "status": (
+            "available"
+            if verification["top1_matches"] and verification["snapshot_document_count"] == len(records)
+            else "error"
+        ),
         "migrated_count": len(records),
         "manifest_hash": manifest,
         "dimensions": int(matrix.shape[1]),

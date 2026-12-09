@@ -249,6 +249,8 @@ export interface AgentResponse {
     end_at: string | null;
     scope: string;
     index_manifest_hash: string | null;
+    index_current?: boolean | null;
+    index_created_at?: string | null;
     lexical_hit_count: number | null;
     max_semantic_score: number | null;
     result_count: number;
@@ -294,6 +296,8 @@ export interface RetrievalStatus {
   dimensions: number | null;
   device: string;
   current: boolean;
+  snapshot_created_at?: string | null;
+  snapshot_complete?: boolean;
   limitations: string[];
 }
 
@@ -434,6 +438,11 @@ export interface ResearchBoard {
   coverage: {
     direct_material_count: number;
     direct_candidate_count: number;
+    direct_before_time_filter_count?: number;
+    excluded_by_time_filter_count?: number;
+    published_after?: string | null;
+    published_before?: string | null;
+    time_filter_basis?: "source_published_at";
     included_low_relevance_count?: number;
     excluded_low_relevance_count?: number;
     excluded_mention_count?: number;
@@ -448,6 +457,44 @@ export interface ResearchBoard {
   };
   limitations: string[];
   trace_id: string;
+}
+
+export interface ResearchBoardSummary {
+  board_id: string;
+  company_id: string;
+  stock_code: string;
+  company_name: string;
+  question: string;
+  status: DataStatus;
+  created_at: string;
+  published_after: string | null;
+  published_before: string | null;
+  material_count: number;
+  input_manifest_hash: string;
+}
+
+export interface ResearchMaterialRevision {
+  evidence_id: string;
+  before: ResearchEvidence;
+  after: ResearchEvidence;
+}
+
+export interface ResearchSnapshotDiff {
+  status: "available";
+  before: ResearchBoardSummary;
+  after: ResearchBoardSummary;
+  added_materials: ResearchEvidence[];
+  removed_materials: ResearchEvidence[];
+  changed_materials: ResearchMaterialRevision[];
+  added_claims: AtomicClaim[];
+  removed_claims: AtomicClaim[];
+  new_unknowns: AtomicClaim[];
+  absent_unknowns: AtomicClaim[];
+  unchanged_material_count: number;
+  unchanged_claim_count: number;
+  unchanged_unknown_count: number;
+  changes_detected: boolean;
+  limitations: string[];
 }
 
 export interface ResearchCompareResult {

@@ -21,6 +21,22 @@ export function unknownLabel(predicate: string): string {
   return unknownLabels[predicate] ?? predicate;
 }
 
+export function endOfShanghaiDate(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error("截止日期格式无效");
+  const day = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== value) {
+    throw new Error("截止日期不是有效日期");
+  }
+  return new Date(`${value}T23:59:59.999+08:00`).toISOString();
+}
+
+export function shanghaiDateInput(value: string | null | undefined): string {
+  if (!value) return "";
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return "";
+  return new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export function buildResearchMarkdown(board: ResearchBoard): string {
   const evidenceById = new Map(board.evidence.map((item) => [item.evidence_id, item]));
   const lines = [
@@ -29,6 +45,7 @@ export function buildResearchMarkdown(board: ResearchBoard): string {
     `- 研究目标：${board.question}`,
     `- 快照：${board.board_id}`,
     `- 生成时间：${formatDate(board.created_at)}`,
+    `- 公开时间截止：${board.coverage.published_before ? `${formatDate(board.coverage.published_before)}（含边界，按来源发布时间）` : "未设置"}`,
     `- 状态：${board.status}`,
     `- 材料范围：${board.coverage.direct_material_count} 份入选材料，${board.coverage.excluded_low_relevance_count ?? 0} 份低相关材料被隔离`,
     "",

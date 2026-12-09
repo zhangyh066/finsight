@@ -9,7 +9,10 @@ from app.finsight.models import (
     CompanyNewsItem,
     ResearchBoardRequest,
     ResearchBoardResponse,
+    ResearchBoardSummary,
     ResearchCompareResponse,
+    ResearchMaterialRevision,
+    ResearchSnapshotDiffResponse,
 )
 from app.finsight.relevance import assess_company_relevance
 from app.finsight.research_board_store import ResearchBoardRepository
@@ -40,6 +43,7 @@ class FinSightResearchBoardService:
         all_items = self.companies.news(request.stock_code, limit=100000)
         direct = [item for item in all_items if item.match_type != "upstream_only"]
         upstream_only_count = len(all_items) - len(direct)
+        direct_before_time_filter_count = len(direct)
         if request.published_after:
             direct = [item for item in direct if item.news.published_at and item.news.published_at >= request.published_after]
         if request.published_before:
@@ -142,6 +146,11 @@ class FinSightResearchBoardService:
             "来源陈述与原文一致不等于事实已独立验证；候选对照也不判断哪一来源真实。",
             f"当前使用 {len(items)} 份直接材料，另有 {upstream_only_count} 份 upstream_only 线索未进入公司结论。",
         ]
+        if request.published_after or request.published_before:
+            limitations.extend([
+                "时间截断只依据来源 published_at，包含边界时刻；缺失发布时间的材料不进入本次研究。",
+                "这不是当时完整信息环境回放：采集时间、后续更正和未收录材料仍可能影响研究结论。",
+            ])
         if excluded_count:
             limitations.append(
                 f"默认隔离了 {excluded_count} 份低相关提及或多股行情汇总；它们仍保留在新闻底账，不计入本板结论。"
@@ -167,6 +176,11 @@ class FinSightResearchBoardService:
             coverage={
                 "direct_material_count": len(items),
                 "direct_candidate_count": candidate_count,
+                "direct_before_time_filter_count": direct_before_time_filter_count,
+                "excluded_by_time_filter_count": direct_before_time_filter_count - candidate_count,
+                "published_after": request.published_after.isoformat() if request.published_after else None,
+                "published_before": request.published_before.isoformat() if request.published_before else None,
+                "time_filter_basis": "source_published_at",
                 "included_low_relevance_count": sum(
                     relevance[item.news_id].level != "headline" for item in items
                 ),
@@ -189,6 +203,94 @@ class FinSightResearchBoardService:
 
     def get(self, board_id: str) -> ResearchBoardResponse | None:
         return self.repository.get(board_id)
+
+    @staticmethod
+    def _summary(board: ResearchBoardResponse) -> ResearchBoardSummary:
+        return ResearchBoardSummary(
+            board_id=board.board_id,
+            company_id=board.company.company_id,
+            stock_code=board.company.stock_code,
+            company_name=board.company.display_name,
+            question=board.question,
+            status=board.status,
+            created_at=board.created_at,
+            published_after=board.coverage.get("published_after"),
+            published_before=board.coverage.get("published_before"),
+            material_count=board.coverage.get("direct_material_count", 0),
+            input_manifest_hash=board.input_manifest_hash,
+        )
+
+    def list(self, stock_code: str, limit: int = 50) -> list[ResearchBoardSummary]:
+        company = self.companies.get(stock_code)
+        if company is None:
+            raise KeyError(stock_code)
+        return [
+            self._summary(board)
+            for board in self.repository.list(company.company_id, limit=limit)
+        ]
+
+    def compare_snapshots(self, before_board_id: str, after_board_id: str) -> ResearchSnapshotDiffResponse:
+        if before_board_id == after_board_id:
+            raise ValueError("请选择两个不同的研究快照")
+        before = self.get(before_board_id)
+        after = self.get(after_board_id)
+        if before is None or after is None:
+            raise KeyError("研究快照不存在")
+        if before.company.company_id != after.company.company_id:
+            raise ValueError("只能比较同一企业的研究快照")
+        if after.created_at < before.created_at:
+            raise ValueError("对比快照的生成时间早于基准快照，请调整前后顺序")
+
+        before_materials = {item.evidence_id: item for item in before.evidence if item.kind == "news_article"}
+        after_materials = {item.evidence_id: item for item in after.evidence if item.kind == "news_article"}
+        shared_material_ids = before_materials.keys() & after_materials.keys()
+        changed_materials = [
+            ResearchMaterialRevision(
+                evidence_id=evidence_id,
+                before=before_materials[evidence_id],
+                after=after_materials[evidence_id],
+            )
+            for evidence_id in sorted(shared_material_ids)
+            if before_materials[evidence_id] != after_materials[evidence_id]
+        ]
+        unchanged_material_count = sum(
+            before_materials[evidence_id] == after_materials[evidence_id]
+            for evidence_id in shared_material_ids
+        )
+        before_claims = {claim.claim_id: claim for claim in before.claims}
+        after_claims = {claim.claim_id: claim for claim in after.claims}
+        before_unknowns = {claim.claim_id: claim for claim in before.unknowns}
+        after_unknowns = {claim.claim_id: claim for claim in after.unknowns}
+        added_materials = [after_materials[key] for key in sorted(after_materials.keys() - before_materials.keys())]
+        removed_materials = [before_materials[key] for key in sorted(before_materials.keys() - after_materials.keys())]
+        added_claims = [after_claims[key] for key in sorted(after_claims.keys() - before_claims.keys())]
+        removed_claims = [before_claims[key] for key in sorted(before_claims.keys() - after_claims.keys())]
+        new_unknowns = [after_unknowns[key] for key in sorted(after_unknowns.keys() - before_unknowns.keys())]
+        absent_unknowns = [before_unknowns[key] for key in sorted(before_unknowns.keys() - after_unknowns.keys())]
+        changes = [
+            added_materials, removed_materials, changed_materials,
+            added_claims, removed_claims, new_unknowns, absent_unknowns,
+        ]
+        return ResearchSnapshotDiffResponse(
+            before=self._summary(before),
+            after=self._summary(after),
+            added_materials=added_materials,
+            removed_materials=removed_materials,
+            changed_materials=changed_materials,
+            added_claims=added_claims,
+            removed_claims=removed_claims,
+            new_unknowns=new_unknowns,
+            absent_unknowns=absent_unknowns,
+            unchanged_material_count=unchanged_material_count,
+            unchanged_claim_count=len(before_claims.keys() & after_claims.keys()),
+            unchanged_unknown_count=len(before_unknowns.keys() & after_unknowns.keys()),
+            changes_detected=any(changes),
+            limitations=[
+                "差异只比较两个已保存证据视图，不判断企业事实被证明、推翻或解决。",
+                "材料增减同时受公开时间截断、相关性开关和数量上限影响，不能全部归因为新事件发生。",
+                "不再出现的未知事项只表示该快照未保留同一缺口，不等于已经取得补充证据。",
+            ],
+        )
 
     def _company_subject(self, news_id: str):
         ids = self.companies.company_ids_for_news(news_id)

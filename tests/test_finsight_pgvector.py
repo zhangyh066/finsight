@@ -137,7 +137,8 @@ def test_pgvector_upsert_reuses_caller_transaction_and_document_count():
         connection=connection, document_count=1,
     )
     assert connection.transactions == 1
-    assert len(calls) == 4
+    assert len(calls) == 5
+    assert any(sql.startswith("INSERT INTO news_index_documents") for sql, _ in calls)
     metadata = next(parameters for sql, parameters in calls if sql.startswith("UPDATE index_metadata"))
     assert metadata == ("b" * 64, 1, 2, "fixture-bge")
 
@@ -215,3 +216,54 @@ def test_pgvector_unavailable_loopback_port_fails_within_timeout():
     with pytest.raises(psycopg.OperationalError):
         store.initialize()
     assert time.monotonic() - started < 10
+
+
+def test_pgvector_complete_stale_snapshot_is_searchable_and_bound_to_manifest():
+    record = make_news("a", "人工智能制造", "人工智能产业动态")
+    snapshot_row = {
+        **row(record, 0.8),
+        "snapshot_record": record.model_dump(mode="json"),
+    }
+    store = FakeStore([snapshot_row], current=False)
+    original_status = store.status
+
+    def status(expected):
+        return {
+            **original_status(expected),
+            "snapshot_complete": True,
+            "created_at": NOW,
+        }
+
+    store.status = status
+    response = PgVectorRetrieval(store, FakeEncoder()).search([record], "人工智能")
+    assert response.snapshot_current is False
+    assert response.snapshot_created_at == NOW
+    assert response.manifest_hash == "a" * 64
+    assert response.hits[0].snapshot_record.news_id == record.news_id
+    assert store.calls[0][1]["use_snapshots"] is True
+
+
+def test_pgvector_snapshot_query_does_not_join_current_news_table():
+    calls = []
+
+    class Result:
+        def fetchall(self):
+            return []
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def execute(self, sql, parameters=None):
+            calls.append((sql, parameters))
+            return Result()
+
+    store = PgVectorNewsStore("postgresql://unused", connection_factory=lambda: Connection())
+    assert store.search_semantic([1.0, 0.0], use_snapshots=True) == []
+    sql, _ = calls[0]
+    assert "FROM news_index_documents" in sql
+    assert "JOIN news n" not in sql
+    assert "snapshot_record" in sql

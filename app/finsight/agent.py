@@ -296,16 +296,21 @@ class FinSightAgent:
             try:
                 result = function()
             except Exception as exc:
+                code = getattr(exc, "code", None)
+                detail = (
+                    f"{tool}: {type(exc).__name__}: "
+                    f"{code + ': ' if code else ''}{exc}"
+                )
                 trace = AgentToolTrace(
                     tool=tool,
                     arguments=arguments,
                     status="error",
                     latency_ms=round((time.perf_counter() - tool_started) * 1000),
-                    error=f"{type(exc).__name__}: {exc}",
+                    error=detail,
                 )
                 traces.append(trace)
                 self.repository.log(session_id, len(traces), trace)
-                raise AgentError("tool_failed", f"{tool}: {type(exc).__name__}: {exc}") from exc
+                raise AgentError("tool_failed", detail) from exc
             result_ids = self._result_ids(result)
             trace = AgentToolTrace(
                 tool=tool,
@@ -410,6 +415,13 @@ class FinSightAgent:
                 coverage.lexical_hit_count = result["lexical_hit_count"]
                 coverage.max_semantic_score = result["max_semantic_score"]
                 coverage.index_manifest_hash = result["manifest_hash"]
+                coverage.index_current = result["snapshot_current"]
+                coverage.index_created_at = result["snapshot_created_at"]
+                if result["snapshot_current"] is False:
+                    limitations.append(
+                        "新闻清单已有更新，本次新闻证据来自最后一次成功索引快照；未把当前正文与旧向量混合。"
+                    )
+                    status = "partial"
                 records = result["records"]
                 required_terms = plan.get("required_terms", [])
                 if required_terms:
@@ -424,6 +436,9 @@ class FinSightAgent:
                     result["browse"]
                     or (result["lexical_hit_count"] or 0) > 0
                     or (result["max_semantic_score"] or 0) >= 0.65
+                )
+                evidence_scope = (
+                    "历史索引快照" if result["snapshot_current"] is False else "当前采集范围"
                 )
                 if required_terms and not records:
                     unknowns.append("指定主体在标题或 feed 摘要中没有直接命中，已排除其它语义近邻")
@@ -456,14 +471,14 @@ class FinSightAgent:
                         ))
                     if not event_matches:
                         direct_answer = (
-                            f"在{plan['scope']}的当前采集范围内，找到 {len(records)} 条相关报道线索；"
+                            f"在{plan['scope']}的{evidence_scope}内，找到 {len(records)} 条相关报道线索；"
                             "仅按原文列出，不将语义相关性或新闻数量解释为市场趋势。"
                         )
                         status = "partial" if unknowns or not result["browse"] else "available"
                 elif not event_matches:
                     unknowns.append("缺少可直接支持该问题的原始新闻或公告")
                     direct_answer = (
-                        f"在{plan['scope']}的当前采集范围内，未找到足以支持该问题的直接材料，"
+                        f"在{plan['scope']}的{evidence_scope}内，未找到足以支持该问题的直接材料，"
                         "不能据此作出经营、政策或市场判断。"
                     )
                     status = "missing"
@@ -471,6 +486,8 @@ class FinSightAgent:
                     limitations.append("未找到可补充该事件的直接新闻证据，回答仅基于事件档案。")
                 if result["lexical_hit_count"] == 0 and records and not event_matches:
                     limitations.append("本次没有精确词法命中；低分语义近邻未用于支持事实性回答。")
+                if result["snapshot_current"] is False:
+                    status = "partial"
             evidence = list({item.evidence_id: item for item in evidence}.values())
             claims = list({claim.claim_id: claim for claim in claims}.values())
             self._validate(claims, evidence)
@@ -486,6 +503,9 @@ class FinSightAgent:
             elif "index_missing" in detail:
                 direct_answer = "新闻索引尚未建立。请前往新闻中心构建索引后重试。"
                 unknowns.append("缺少可用于正式检索的 BGE 新闻索引")
+            elif "snapshot_record_missing" in detail:
+                direct_answer = "历史索引缺少快照内嵌证据，未使用当前正文替代。请重建一次索引后重试。"
+                unknowns.append("旧格式快照需要升级为包含原始证据的版本")
             else:
                 direct_answer = "工具执行或证据校验失败，未生成无依据回答。"
                 unknowns.append("本次回答失败，请检查工具日志和缺失材料")

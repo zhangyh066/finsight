@@ -51,8 +51,11 @@ from app.finsight.models import (
     RetrievalStatus,
     ResearchBoardRequest,
     ResearchBoardResponse,
+    ResearchBoardSummary,
     ResearchCompareRequest,
     ResearchCompareResponse,
+    ResearchSnapshotCompareRequest,
+    ResearchSnapshotDiffResponse,
     SchedulerRunResult,
     SchedulerStatus,
     SchedulerToggleRequest,
@@ -208,6 +211,27 @@ def create_finsight_router(
             return research_service.generate(normalized)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="关注企业不存在") from exc
+
+    @router.get("/research/boards", response_model=list[ResearchBoardSummary])
+    def list_research_boards(
+        stock_code: str = Query(pattern=r"^\d{6}$"),
+        limit: int = Query(default=50, ge=2, le=100),
+    ):
+        try:
+            return research_service.list(stock_code, limit=limit)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="关注企业不存在") from exc
+
+    @router.post("/research/boards/compare", response_model=ResearchSnapshotDiffResponse)
+    def compare_research_snapshots(request: ResearchSnapshotCompareRequest):
+        try:
+            return research_service.compare_snapshots(
+                request.before_board_id, request.after_board_id
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="研究快照不存在") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @router.get("/research/boards/{board_id}", response_model=ResearchBoardResponse)
     def get_research_board(board_id: str = Path(pattern=r"^board:[0-9a-f]{32}$")):

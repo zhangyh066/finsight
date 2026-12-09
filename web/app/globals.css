@@ -355,6 +355,14 @@ h1, h2, h3, .stat-value, .topic-count {
 .research-scope-toggle strong, .research-scope-toggle small { display: block; }
 .research-scope-toggle strong { color: var(--ink); font-size: 12px; }
 .research-scope-toggle small { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.research-cutoff-label { margin-top: 18px; }
+.snapshot-diff-result { margin-top: 20px; }
+.snapshot-diff-section { margin: 20px 0; }
+.snapshot-diff-section h3 { margin: 0 0 12px; color: var(--ink); font-size: 16px; }
+.snapshot-evidence-line { padding: 12px 0; border-top: 1px solid var(--line); }
+.snapshot-evidence-line strong { color: var(--ink); }
+.snapshot-claim-list { margin: 12px 0; padding: 12px 15px; border: 1px solid var(--line); background: var(--surface); }
+.snapshot-claim-list summary { color: var(--ink); font-weight: 650; cursor: pointer; }
 .research-brief-hero { padding: 30px 32px; color: #eff6f0; background: var(--ink); }
 .brief-topline { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .brief-kicker { color: #a9c9b8; font-family: ui-monospace, Consolas, monospace; font-size: 10px; letter-spacing: .08em; }

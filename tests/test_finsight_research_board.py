@@ -285,3 +285,116 @@ def test_board_explains_when_all_materials_are_low_relevance(tmp_path):
     assert board.coverage["excluded_market_roundup_count"] == 1
     assert {claim.predicate for claim in board.unknowns} >= {"research_relevance"}
     assert "direct_company_materials" not in {claim.predicate for claim in board.unknowns}
+
+
+def test_time_cutoff_and_snapshot_diff_api_only_compare_saved_evidence(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    companies = CompanyRepository(store)
+    company = companies.register("300750", "宁德时代")
+    older = record(
+        url="http://finance.eastmoney.com/a/old.html",
+        title="宁德时代早期合作备案",
+        content="宁德时代早期合作备案。",
+    ).model_copy(update={"published_at": datetime(2026, 12, 1, 1, tzinfo=timezone.utc)})
+    newer = record(
+        url="http://finance.eastmoney.com/a/new.html",
+        title="宁德时代后续产能下降",
+        content="宁德时代后续产能下降。",
+    )
+    for item in (older, newer):
+        store.upsert(item)
+        companies.associate(company, item, NOW)
+    app = FastAPI()
+    app.include_router(create_finsight_router(store, object(), companies=companies))
+    client = TestClient(app)
+
+    cutoff = "2026-12-03T15:59:59.999Z"
+    before_response = client.post("/api/finsight/research/board", json={
+        "stock_code": "300750", "question": "截至指定日期能看到什么",
+        "published_before": cutoff,
+    })
+    assert before_response.status_code == 200
+    before = before_response.json()
+    assert before["coverage"]["published_before"] == "2026-12-03T15:59:59.999000+00:00"
+    assert before["coverage"]["time_filter_basis"] == "source_published_at"
+    assert before["coverage"]["direct_candidate_count"] == 1
+    assert before["coverage"]["excluded_by_time_filter_count"] == 1
+    before_articles = [item for item in before["evidence"] if item["kind"] == "news_article"]
+    assert [item["value"]["news_id"] for item in before_articles] == [older.news_id]
+
+    after_response = client.post("/api/finsight/research/board", json={
+        "stock_code": "300750", "question": "截至指定日期能看到什么",
+        "published_before": "2026-12-09T15:59:59.999Z",
+    })
+    after = after_response.json()
+    assert after["coverage"]["direct_candidate_count"] == 2
+    snapshots = client.get("/api/finsight/research/boards", params={"stock_code": "300750"})
+    assert snapshots.status_code == 200
+    assert [item["board_id"] for item in snapshots.json()] == [after["board_id"], before["board_id"]]
+
+    comparison = client.post("/api/finsight/research/boards/compare", json={
+        "before_board_id": before["board_id"], "after_board_id": after["board_id"],
+    })
+    assert comparison.status_code == 200
+    diff = comparison.json()
+    assert diff["changes_detected"] is True
+    assert [item["value"]["news_id"] for item in diff["added_materials"]] == [newer.news_id]
+    assert diff["removed_materials"] == []
+    assert diff["changed_materials"] == []
+    assert diff["unchanged_material_count"] == 1
+    assert any("不判断企业事实" in item for item in diff["limitations"])
+    reversed_comparison = client.post("/api/finsight/research/boards/compare", json={
+        "before_board_id": after["board_id"], "after_board_id": before["board_id"],
+    })
+    assert reversed_comparison.status_code == 422
+
+
+def test_snapshot_diff_marks_same_news_content_revision_without_claiming_fact_reversal(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    companies = CompanyRepository(store)
+    company = companies.register("300750", "宁德时代")
+    original = record()
+    store.upsert(original)
+    companies.associate(company, original, NOW)
+    service = FinSightResearchBoardService(store, companies)
+    before = service.generate(ResearchBoardRequest(stock_code="300750", question="版本对照"))
+    changed = original.model_copy(update={
+        "title": "宁德时代2026年营收增长，回购金额为67亿元。",
+        "content": "宁德时代2026年营收增长，回购金额为67亿元。",
+        "content_hash": "d" * 64,
+    })
+    store.upsert(changed)
+    after = service.generate(ResearchBoardRequest(stock_code="300750", question="版本对照"))
+
+    diff = service.compare_snapshots(before.board_id, after.board_id)
+    assert diff.added_materials == []
+    assert diff.removed_materials == []
+    assert len(diff.changed_materials) == 1
+    revision = diff.changed_materials[0]
+    assert revision.evidence_id == f"{original.news_id}:article"
+    assert "68亿元" in revision.before.text
+    assert "67亿元" in revision.after.text
+    assert diff.added_claims and diff.removed_claims
+    assert all("推翻" not in claim.predicate for claim in diff.added_claims)
+
+
+def test_snapshot_diff_rejects_same_board_and_different_company(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    companies = CompanyRepository(store)
+    catl = companies.register("300750", "宁德时代")
+    pingan = companies.register("000001", "平安银行")
+    for company, name in ((catl, "宁德时代"), (pingan, "平安银行")):
+        item = record(
+            url=f"http://finance.eastmoney.com/a/{company.stock_code}.html",
+            title=f"{name}经营材料",
+            content=f"{name}经营材料。",
+        )
+        store.upsert(item)
+        companies.associate(company, item, NOW)
+    service = FinSightResearchBoardService(store, companies)
+    catl_board = service.generate(ResearchBoardRequest(stock_code="300750", question="公司研究"))
+    pingan_board = service.generate(ResearchBoardRequest(stock_code="000001", question="公司研究"))
+    with pytest.raises(ValueError, match="两个不同"):
+        service.compare_snapshots(catl_board.board_id, catl_board.board_id)
+    with pytest.raises(ValueError, match="同一企业"):
+        service.compare_snapshots(catl_board.board_id, pingan_board.board_id)

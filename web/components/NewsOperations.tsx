@@ -9,6 +9,7 @@ import type {
   MaintenanceReport,
   RetrievalStatus,
 } from "../lib/api";
+import { formatDate } from "../lib/format";
 import { StatusBadge } from "./StatusBadge";
 
 type Operation = "collect" | "refresh" | "index";
@@ -70,12 +71,13 @@ export function NewsOperations({ analysis, retrieval }: {
           <span className="eyebrow">真实数据流水线</span>
           <h2 id="operations-title">采集、FinCUGE 与新闻索引</h2>
         </div>
-        <StatusBadge status={retrieval.current ? "available" : "stale"} />
+        <StatusBadge status={retrieval.current ? "available" : retrieval.snapshot_complete ? "partial" : "stale"} />
       </div>
       <div className="operations-status">
         <span><strong>{analysis.fully_analyzed_news_count}/{analysis.news_total}</strong> 条已完成三项模型分析</span>
         <span><strong>{analysis.unanalyzed_news_count + analysis.partially_analyzed_news_count}</strong> 条待处理</span>
-        <span><strong>{retrieval.n_documents}</strong> 条索引 · {retrieval.current ? "当前版本" : "需要重建"}</span>
+        <span><strong>{retrieval.n_documents}</strong> 条索引 · {retrieval.current ? "当前版本" : retrieval.snapshot_complete ? "历史快照可查询" : "需要重建"}</span>
+        {!retrieval.current && retrieval.snapshot_created_at && <span>快照构建于 {formatDate(retrieval.snapshot_created_at)}</span>}
       </div>
       <div className="operations-grid">
         <div>
@@ -105,7 +107,7 @@ export function NewsOperations({ analysis, retrieval }: {
           <button className="button button-secondary" type="button" disabled={busy !== null} onClick={() => void execute("index")}>
             {busy === "index" ? "正在重建…" : "仅重建新闻索引"}
           </button>
-          <p className="small muted">完整处理依次执行 FinCUGE、BGE 索引、主题与事件候选；模型未启动时会明确停止，不伪造结果。仅需修复 index_stale 时选择重建索引。</p>
+          <p className="small muted">完整处理依次执行 FinCUGE、BGE 索引、主题与事件候选。采集变化后，最后成功快照可带时效标记查询；事件候选更新仍要求当前索引。</p>
         </div>
       </div>
       {busy && <p className="loading">操作正在执行，请勿重复提交。耗时取决于待分析数量和本地模型。</p>}

@@ -52,6 +52,11 @@ function AgentAnswer({ response, onAsk }: {
         词法命中 {response.coverage.lexical_hit_count ?? "不适用"} ·
         最高语义分 {response.coverage.max_semantic_score?.toFixed(3) ?? "不适用"}
       </div>
+      {response.coverage.index_current === false && (
+        <div className="alert alert-warning">
+          本次使用历史索引快照{response.coverage.index_created_at ? `（构建于 ${formatDate(response.coverage.index_created_at)}）` : ""}，不包含尚未重建的最新采集或正文变化。
+        </div>
+      )}
 
       {facts.length > 0 && (
         <section className="section">

@@ -320,13 +320,15 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 
 ### `GET /api/finsight/retrieval/status`
 
-返回 FinSight 新闻索引的文档数、BGE 模型、向量维度、CPU 设备、manifest_hash 和 `available / stale / missing / error`。只有索引清单与当前新闻正文哈希完全一致时才为 `current=true`；旧索引不得静默服务。
+返回 FinSight 新闻索引的文档数、BGE 模型、向量维度、CPU 设备、manifest_hash 和 `available / stale / missing / error`。只有索引清单与当前新闻正文哈希完全一致时才为 `current=true`。`stale` 表示当前指针仍指向最后一次成功构建的快照，并返回 `snapshot_created_at / snapshot_complete`；可查询时必须明确展示时效，不能冒充最新索引。事件候选检测仍要求当前索引。
 
 ### `GET /api/finsight/retrieval/search`
 
 参数：`q`（必填，最长 1000 字符）、`top_k`（1–20）、可选 `feed_id / source_id / published_after / published_before`。时间过滤必须带时区。查询向量与分词使用 MinerU 独立 Python 子进程和现有 BGE，强制 CPU、离线和 `llm_called=false`；索引可选 FinSight 版本化文件或 PostgreSQL + pgvector，不读取或改写 MinerU 学术索引。
 
-返回真实 news_id、标题、原始链接、发布时间、feed 摘要和 `retrieval_method=hybrid_rrf`。`score` 是 RRF 排名分，不是概率；`semantic_score` 是 BGE 余弦相似度；`lexical_score` 是可解释词法命中；`recall_sources` 区分 `vector / lexical / vector+lexical`。语义相似和词法命中只表示候选相关，不证明同一事件、事实相同或因果关系。没有词法命中时明确提示仅为语义近邻。索引过期返回 409，索引缺失或子进程失败明确报错，不调用生成模型补答案。
+返回真实 news_id、标题、原始链接、发布时间、feed 摘要和 `retrieval_method=hybrid_rrf`。`score` 是 RRF 排名分，不是概率；`semantic_score` 是 BGE 余弦相似度；`lexical_score` 是可解释词法命中；`recall_sources` 区分 `vector / lexical / vector+lexical`。语义相似和词法命中只表示候选相关，不证明同一事件、事实相同或因果关系。没有词法命中时明确提示仅为语义近邻。
+
+`snapshot_current=false` 时返回最后成功快照的 `manifest_hash / snapshot_created_at`，结果不包含尚未重建的采集或正文变化。新格式文件快照和 pgvector 快照内嵌当时的原始记录，Agent 不得按 news_id 读取当前正文来拼接旧向量。升级前的旧格式缺少独立快照证据时，Agent 会要求先重建或迁移一次，而不是静默混用；严格调用仍可要求 `require_current=true`。索引缺失、快照损坏或子进程失败明确报错，不调用生成模型补答案。
 
 构建命令：`PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_build_index.py`。文件索引是默认兼容实现；另有已验证的 PostgreSQL + pgvector 后端，使用 `FIP_FINSIGHT_RETRIEVAL_BACKEND=pgvector` 和 `FIP_FINSIGHT_PG_DSN` 启用。向量迁移见 `scripts/finsight_migrate_postgres.py`、`docs/PostgreSQL本地启动.md` 和 `docs/FinSight-PostgreSQL检索第十阶段.md`。18 张 FinSight 业务表可用 `scripts/finsight_migrate_business_postgres.py` 复制并逐行核验。调度状态、简报、Agent 会话日志和主题可分别通过 `FIP_FINSIGHT_SCHEDULER_STORE=postgres`、`FIP_FINSIGHT_BRIEFING_STORE=postgres`、`FIP_FINSIGHT_AGENT_STORE=postgres`、`FIP_FINSIGHT_TOPIC_STORE=postgres` 切换运行时，迁移会跳过对应运行表并检测分叉；其他业务读写仍为 SQLite，旧 `platform.db` 不在该脚本范围内，详见 `docs/FinSight-PostgreSQL业务迁移第十二阶段.md`、`docs/FinSight-PostgreSQL简报运行时第二十四阶段.md`、`docs/FinSight-PostgreSQL-Agent运行时第二十五阶段.md` 和 `docs/FinSight-PostgreSQL主题运行时第二十六阶段.md`。
 
@@ -563,7 +565,8 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
   "question": "这家公司近期有哪些积极因素、压力信号和未知问题？",
   "limit": 20,
   "comparison_limit": 10,
-  "include_low_relevance": false
+  "include_low_relevance": false,
+  "published_before": "2026-12-08T15:59:59.999Z"
 }
 ```
 
@@ -571,9 +574,26 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 
 `question` 是记录在快照中的研究目标，不会伪装成开放式语义推理。`coverage` 分别返回 `direct_candidate_count / direct_material_count / excluded_mention_count / excluded_market_roundup_count / included_low_relevance_count`，避免用原始关联数量冒充实际研究材料数量。快照保存到 SQLite。
 
+`published_after / published_before` 必须带时区，按来源 `published_at` 过滤并包含边界；开始时间晚于截止时间返回 422。`coverage.published_after / published_before / time_filter_basis / excluded_by_time_filter_count` 保存本次口径。缺失发布时间的材料在时间截断时不进入研究；这不等于回放当时完整信息环境。Web 截止日期按 Asia/Shanghai 当日 23:59:59.999 转换为 UTC。
+
+### `GET /api/finsight/research/boards?stock_code=300750&limit=50`
+
+按生成时间倒序列出同一企业的快照摘要，包含材料数量、公开时间截断和输入清单哈希，供前端选择比较，不返回整份正文。企业不存在返回 404。
+
 ### `GET /api/finsight/research/boards/{board_id}`
 
 精确返回保存时的研究快照，不随新采集变化。快照不存在返回 404。
+
+### `POST /api/finsight/research/boards/compare`
+
+```json
+{
+  "before_board_id": "board:<32位小写hex>",
+  "after_board_id": "board:<32位小写hex>"
+}
+```
+
+比较同一企业、按生成时间排列的两个已保存快照，返回新增/退出材料、同一 news_id 的内容或元数据版本变化、来源陈述增删、未知事项新增/不再出现及未变化数量。同一快照、不同企业或前后顺序错误返回 422，不存在返回 404。差异只描述证据视图，受时间、相关性开关和数量上限共同影响；退出的材料不等于被撤回，不再出现的未知事项不等于已解决，不自动判断企业事实被证明或推翻。
 
 ### `POST /api/finsight/research/compare`
 

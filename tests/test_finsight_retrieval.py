@@ -113,14 +113,25 @@ def test_hybrid_preserves_exact_terms_without_inventing_missing_phrases(tmp_path
     assert all("存款准备金率" not in hit["title"] for hit in result["hits"])
 
 
-def test_worker_rejects_stale_index_and_invalid_query(tmp_path):
+def test_worker_reads_last_successful_snapshot_but_strict_mode_rejects_stale(tmp_path):
     worker = EmbeddingWorker(FakeEmbedder(), fake_tokenize)
     worker.build(build_request(tmp_path))
+    result = worker.search({
+        "action": "search",
+        "allowed_root": str(tmp_path),
+        "expected_manifest_hash": "b" * 64,
+        "query": "人工智能",
+    })
+    assert result["status"] == "available"
+    assert result["snapshot_current"] is False
+    assert result["manifest_hash"] == "a" * 64
+    assert result["snapshot_created_at"]
     with pytest.raises(ValueError, match="index_stale"):
         worker.search({
             "action": "search",
             "allowed_root": str(tmp_path),
             "expected_manifest_hash": "b" * 64,
+            "require_current": True,
             "query": "人工智能",
         })
     with pytest.raises(ValueError, match="invalid_query"):
@@ -147,7 +158,7 @@ class NoFetch:
         raise AssertionError("检索测试不应采集新闻")
 
 
-def test_router_uses_versioned_index_and_rejects_stale_content(tmp_path):
+def test_router_uses_versioned_index_and_labels_stale_snapshot(tmp_path):
     store = SQLiteFinSightStore(tmp_path / "finsight.db")
     record = make_news()
     store.upsert(record)
@@ -181,7 +192,11 @@ def test_router_uses_versioned_index_and_rejects_stale_content(tmp_path):
     store.upsert(changed)
     assert retrieval.status(store.list(limit=100)).status == "stale"
     stale = client.get("/api/finsight/retrieval/search", params={"q": "人工智能"})
-    assert stale.status_code == 409
+    assert stale.status_code == 200
+    assert stale.json()["snapshot_current"] is False
+    assert stale.json()["snapshot_created_at"]
+    assert stale.json()["hits"][0]["excerpt"] == record.content
+    assert "不包含尚未重建" in " ".join(stale.json()["limitations"])
 
 
 def test_retrieval_adapter_forces_cpu_offline_and_clears_llm_env(monkeypatch, tmp_path):

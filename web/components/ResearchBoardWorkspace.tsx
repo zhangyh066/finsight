@@ -11,8 +11,14 @@ import type {
   ResearchEvidence,
 } from "../lib/api";
 import { formatDate, statusLabel } from "../lib/format";
-import { buildResearchMarkdown, unknownLabel } from "../lib/researchBrief";
+import {
+  buildResearchMarkdown,
+  endOfShanghaiDate,
+  shanghaiDateInput,
+  unknownLabel,
+} from "../lib/researchBrief";
 import { EmptyState } from "./EmptyState";
+import { ResearchSnapshotCompare } from "./ResearchSnapshotCompare";
 import { StatusBadge } from "./StatusBadge";
 
 const perspectiveMeta = {
@@ -133,6 +139,7 @@ export function ResearchBoardWorkspace({ companies, initialStockCode, initialBoa
   );
   const [question, setQuestion] = useState("这家公司近期有哪些积极因素、压力信号和未知问题？");
   const [includeLowRelevance, setIncludeLowRelevance] = useState(false);
+  const [asOfDate, setAsOfDate] = useState("");
   const [board, setBoard] = useState<ResearchBoard | null>(null);
   const [boardId, setBoardId] = useState(initialBoardId ?? "");
   const [leftId, setLeftId] = useState("");
@@ -167,6 +174,7 @@ export function ResearchBoardWorkspace({ companies, initialStockCode, initialBoa
     setStockCode(result.company.stock_code);
     setQuestion(result.question);
     setIncludeLowRelevance(result.coverage.include_low_relevance ?? false);
+    setAsOfDate(shanghaiDateInput(result.coverage.published_before));
     const ids = result.evidence
       .filter((item) => item.kind === "news_article")
       .map((item) => item.evidence_id.replace(/^news:/, "").replace(/:article$/, ""));
@@ -190,6 +198,7 @@ export function ResearchBoardWorkspace({ companies, initialStockCode, initialBoa
           limit: 20,
           comparison_limit: 10,
           include_low_relevance: includeLowRelevance,
+          published_before: asOfDate ? endOfShanghaiDate(asOfDate) : null,
         }),
       }) as ResearchBoard;
       applyBoard(result);
@@ -285,9 +294,17 @@ export function ResearchBoardWorkspace({ companies, initialStockCode, initialBoa
         <div className="research-question-grid">
           <div>
             <label className="field-label" htmlFor="research-company">研究企业</label>
-            <select className="select" id="research-company" value={stockCode} onChange={(event) => setStockCode(event.target.value)}>
+            <select className="select" id="research-company" value={stockCode} onChange={(event) => {
+              setStockCode(event.target.value);
+              setBoard(null);
+              setBoardId("");
+              setCustom(null);
+            }}>
               {companies.map((company) => <option value={company.stock_code} key={company.company_id}>{company.display_name} · {company.stock_code}</option>)}
             </select>
+            <label className="field-label research-cutoff-label" htmlFor="research-cutoff">公开时间截止日期（可选）</label>
+            <input className="input" id="research-cutoff" type="date" value={asOfDate} onChange={(event) => setAsOfDate(event.target.value)} />
+            <p className="small muted">按 Asia/Shanghai 时区包含截止日当天；只使用来源发布时间，不冒充当时完整信息环境。</p>
           </div>
           <div>
             <label className="field-label" htmlFor="research-question">研究目标</label>
@@ -337,6 +354,7 @@ export function ResearchBoardWorkspace({ companies, initialStockCode, initialBoa
           </section>
           <div className="coverage-strip">
             <span><strong>{board.coverage.direct_material_count}</strong> 份入选材料</span>
+            {board.coverage.published_before && <span><strong>{shanghaiDateInput(board.coverage.published_before)}</strong> 公开时间截止 · {board.coverage.excluded_by_time_filter_count ?? 0} 份被时间过滤</span>}
             <span><strong>{board.coverage.excluded_low_relevance_count ?? 0}</strong> 份低相关隔离</span>
             <span><strong>{Object.keys(board.coverage.publisher_counts).length}</strong> 个发布者</span>
             <span><strong>{board.coverage.comparison_count}</strong> 组数值对照</span>
@@ -373,6 +391,7 @@ export function ResearchBoardWorkspace({ companies, initialStockCode, initialBoa
           </section>
         </div>
       )}
+      <ResearchSnapshotCompare stockCode={stockCode} currentBoardId={board?.board_id ?? ""} />
       <details className="card custom-compare">
         <summary>对照本简报中的两份材料</summary>
         <p className="small muted">直接选择材料，不再需要手动复制新闻 ID。对照只描述文本与数值口径，不判断来源真假。</p>

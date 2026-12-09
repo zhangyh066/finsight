@@ -17,6 +17,14 @@ class PgVectorRetrieval:
             result = self.store.status(expected)
             if result is None:
                 return RetrievalStatus(status="missing", limitations=["PostgreSQL 中尚无新闻向量索引。"])
+            snapshot_complete = result.get("snapshot_complete", False)
+            limitations = ["索引位于 PostgreSQL + pgvector，不使用文件索引替代。"]
+            if not result["current"]:
+                limitations.append(
+                    "最后成功快照包含独立证据，可查询但不代表最新采集。"
+                    if snapshot_complete else
+                    "旧格式 pgvector 索引没有独立快照证据；请重新迁移一次，不能用当前正文替代。"
+                )
             return RetrievalStatus(
                 status="available" if result["current"] else "stale",
                 n_documents=result["n_documents"],
@@ -24,19 +32,22 @@ class PgVectorRetrieval:
                 model_name=result["model_name"],
                 dimensions=result["dimensions"],
                 current=result["current"],
-                limitations=["索引位于 PostgreSQL + pgvector，不使用文件索引替代。"],
+                snapshot_created_at=result.get("created_at"),
+                snapshot_complete=snapshot_complete,
+                limitations=limitations,
             )
         except Exception as exc:
             return RetrievalStatus(status="error", limitations=[f"PostgreSQL 状态检查失败：{type(exc).__name__}"])
 
     def search(self, records, query, top_k=5, feed_id=None, source_id=None,
-               published_after=None, published_before=None) -> RetrievalResponse:
+               published_after=None, published_before=None, require_current=False) -> RetrievalResponse:
         expected = self.manifest(records)
         status = self.store.status(expected)
         if status is None:
             raise RetrievalError("index_missing", "PostgreSQL 中尚无新闻向量索引")
-        if not status["current"]:
-            raise RetrievalError("index_stale", "新闻清单已变化，请重新迁移索引")
+        snapshot_complete = status.get("snapshot_complete", False)
+        if not status["current"] and (require_current or not snapshot_complete):
+            raise RetrievalError("index_stale", "当前 pgvector 快照不可用或缺少独立证据，请重新迁移索引")
         result = self.encoder._run({
             "action": "analyze_query",
             "allowed_root": str(self.encoder.allowed_root),
@@ -51,6 +62,7 @@ class PgVectorRetrieval:
             source_id=source_id,
             published_after=published_after,
             published_before=published_before,
+            use_snapshots=snapshot_complete,
         )
         dense_order = sorted(rows, key=lambda row: (-row["semantic_score"], row["news_id"]))
         dense_ranks = {row["news_id"]: rank for rank, row in enumerate(dense_order, start=1)}
@@ -94,21 +106,28 @@ class PgVectorRetrieval:
                 "excerpt": row["content"],
                 "content_scope": row["record_json"]["content_scope"],
                 "model_name": status["model_name"],
+                "snapshot_record": row.get("snapshot_record"),
             })
         limitations = [
             "向量距离由 PostgreSQL pgvector 实际计算，词法和 RRF 只用于候选排序。",
             "score 是 RRF 排名分，不是概率；semantic_score 是 pgvector 余弦相似度。",
         ]
+        if not status["current"]:
+            limitations.append(
+                f"新闻清单已有更新，本次绑定最后成功的 pgvector 快照 {status['manifest_hash']}，不代表最新采集。"
+            )
         if not lexical_order:
             limitations.append("本次没有精确词法命中，结果仅为语义近邻，不能作为精确事实证据。")
         return RetrievalResponse(
             status="available" if hits else "missing",
             query=query,
             hits=hits,
-            manifest_hash=expected,
+            manifest_hash=status["manifest_hash"],
             model_name=status["model_name"],
             retrieval_method="hybrid_rrf",
             lexical_hit_count=len(lexical_order),
             vector_candidate_count=len(rows),
+            snapshot_current=status["current"],
+            snapshot_created_at=status.get("created_at"),
             limitations=limitations,
         )

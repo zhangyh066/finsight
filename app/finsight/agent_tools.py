@@ -63,6 +63,8 @@ class AgentTools:
                 "max_semantic_score": None,
                 "browse": True,
                 "manifest_hash": None,
+                "snapshot_current": None,
+                "snapshot_created_at": None,
             }
         response = self.retrieval.search(
             self.news.list(limit=100000),
@@ -73,15 +75,23 @@ class AgentTools:
         )
         records = []
         for hit in response.hits:
-            record = self.news.get(hit.news_id)
-            if record is not None:
-                records.append(record)
+            record = hit.snapshot_record
+            if record is None and response.snapshot_current:
+                record = self.news.get(hit.news_id)
+            if record is None:
+                raise AgentError(
+                    "snapshot_record_missing",
+                    "历史索引快照未内嵌原始证据，不能用当前正文替代；请重建一次索引后再使用快照回退。",
+                )
+            records.append(record)
         return {
             "records": records,
             "lexical_hit_count": response.lexical_hit_count,
             "max_semantic_score": max((hit.semantic_score for hit in response.hits), default=None),
             "browse": False,
             "manifest_hash": response.manifest_hash,
+            "snapshot_current": response.snapshot_current,
+            "snapshot_created_at": response.snapshot_created_at,
         }
 
     def search_events(self, query="", limit=5):

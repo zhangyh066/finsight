@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildResearchMarkdown, unknownLabel } from "../lib/researchBrief.ts";
+import {
+  buildResearchMarkdown,
+  endOfShanghaiDate,
+  shanghaiDateInput,
+  unknownLabel,
+} from "../lib/researchBrief.ts";
 
 const board = {
   board_id: `board:${"a".repeat(32)}`,
@@ -88,4 +93,18 @@ test("research Markdown exports real claims, citations and gaps without balancin
 test("unknown labels keep unrecognized future predicates visible", () => {
   assert.equal(unknownLabel("content_scope"), "正文覆盖有限");
   assert.equal(unknownLabel("new_future_gap"), "new_future_gap");
+});
+
+test("research cutoff includes the entire Shanghai date and round-trips snapshot values", () => {
+  const cutoff = endOfShanghaiDate("2026-12-08");
+  assert.equal(cutoff, "2026-12-08T15:59:59.999Z");
+  assert.equal(shanghaiDateInput(cutoff), "2026-12-08");
+  assert.throws(() => endOfShanghaiDate("2026-02-30"), /有效日期/);
+  assert.equal(shanghaiDateInput(null), "");
+  const markdown = buildResearchMarkdown({
+    ...board,
+    coverage: { ...board.coverage, published_before: cutoff },
+  });
+  assert.match(markdown, /公开时间截止/);
+  assert.match(markdown, /按来源发布时间/);
 });
