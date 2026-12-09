@@ -545,11 +545,14 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
   "stock_code": "300750",
   "question": "这家公司近期有哪些积极因素、压力信号和未知问题？",
   "limit": 20,
-  "comparison_limit": 10
+  "comparison_limit": 10,
+  "include_low_relevance": false
 }
 ```
 
-返回 Claim Ledger、积极/压力/背景分栏、原始证据、数值对照、覆盖统计和未知事项。只使用公司直接关联材料；`upstream_only` 不进入公司结论。快照保存到 SQLite。
+返回 Claim Ledger、积极/压力/背景分栏、原始证据、数值对照、覆盖统计和未知事项。只使用公司直接关联材料；`upstream_only` 不进入公司结论。默认只让标题直接包含企业名称或股票代码的材料进入研究，隔离仅正文提及和多股行情汇总；`include_low_relevance=true` 可显式纳入复查，但不会把它们改称高相关事件。
+
+`question` 是记录在快照中的研究目标，不会伪装成开放式语义推理。`coverage` 分别返回 `direct_candidate_count / direct_material_count / excluded_mention_count / excluded_market_roundup_count / included_low_relevance_count`，避免用原始关联数量冒充实际研究材料数量。快照保存到 SQLite。
 
 ### `GET /api/finsight/research/boards/{board_id}`
 

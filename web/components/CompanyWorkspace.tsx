@@ -130,6 +130,7 @@ export function CompanyWorkspace({ companies, selectedCode }: {
             </div>
             <div className="company-count"><strong>{company.news_count}</strong><span>条关联新闻</span></div>
             <div className="company-actions">
+              <Link className="text-link" href={`/research?code=${company.stock_code}`}>生成研究简报</Link>
               <Link className="text-link" href={`/companies?code=${company.stock_code}`}>查看关联</Link>
               <button className="text-link text-button" type="button" onClick={() => { setStockCode(company.stock_code); setDisplayName(company.display_name); }}>编辑名称</button>
               {company.enabled && (

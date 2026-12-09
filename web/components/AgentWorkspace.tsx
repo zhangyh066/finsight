@@ -9,11 +9,10 @@ const samples = [
   "最近一周人工智能产业有哪些重要变化？",
   "国家统计局1—10月份工业企业利润有哪些相关事件？",
   "宁德时代近期经营怎么样？",
-  "对比 news:35115cbe617693537a336f35 和 news:374901790bbfa15db76972f1",
 ];
 
-export function AgentWorkspace() {
-  const [question, setQuestion] = useState(samples[1]);
+export function AgentWorkspace({ initialQuestion }: { initialQuestion?: string }) {
+  const [question, setQuestion] = useState(initialQuestion?.trim() || samples[1]);
   const [response, setResponse] = useState<AgentResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);

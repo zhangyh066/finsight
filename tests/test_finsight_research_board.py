@@ -221,3 +221,67 @@ def test_compare_endpoint_never_compares_article_with_itself(tmp_path):
         comparison["left"]["evidence_id"] != comparison["right"]["evidence_id"]
         for comparison in response.json()["comparisons"]
     )
+
+
+def test_board_excludes_market_roundups_and_mentions_by_default(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    companies = CompanyRepository(store)
+    company = companies.register("300750", "宁德时代")
+    materials = [
+        record(
+            url="http://finance.eastmoney.com/a/company.html",
+            title="宁德时代完成新合作备案",
+            content="宁德时代完成新合作备案。",
+        ),
+        record(
+            url="http://finance.eastmoney.com/a/roundup.html",
+            title="6只个股大宗交易超5000万元",
+            content="宁德时代盘后交易额为3507.89万元，其他公司也发生交易。",
+        ),
+        record(
+            url="http://finance.eastmoney.com/a/mention.html",
+            title="锂电行业每日动态",
+            content="行业动态中提及宁德时代，但没有具体公司事件。",
+        ),
+    ]
+    for item in materials:
+        store.upsert(item)
+        store.save_analysis(analysis(item))
+        companies.associate(company, item, NOW)
+    service = FinSightResearchBoardService(store, companies)
+
+    focused = service.generate(ResearchBoardRequest(stock_code="300750", question="公司研究"))
+    assert focused.coverage["direct_candidate_count"] == 3
+    assert focused.coverage["direct_material_count"] == 1
+    assert focused.coverage["excluded_market_roundup_count"] == 1
+    assert focused.coverage["excluded_mention_count"] == 1
+    assert len(focused.claims) == 1
+    assert focused.claims[0].value == "宁德时代完成新合作备案"
+
+    included = service.generate(ResearchBoardRequest(
+        stock_code="300750", question="公司研究", include_low_relevance=True,
+    ))
+    assert included.coverage["direct_material_count"] == 3
+    assert included.coverage["included_low_relevance_count"] == 2
+    assert included.coverage["excluded_low_relevance_count"] == 0
+    assert included.input_manifest_hash != focused.input_manifest_hash
+
+
+def test_board_explains_when_all_materials_are_low_relevance(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    companies = CompanyRepository(store)
+    company = companies.register("300750", "宁德时代")
+    item = record(
+        title="10股获融资客大手笔净买入",
+        content="宁德时代出现在多股融资交易汇总中。",
+    )
+    store.upsert(item)
+    companies.associate(company, item, NOW)
+    board = FinSightResearchBoardService(store, companies).generate(
+        ResearchBoardRequest(stock_code="300750", question="公司研究")
+    )
+    assert board.status == "missing"
+    assert board.claims == []
+    assert board.coverage["excluded_market_roundup_count"] == 1
+    assert {claim.predicate for claim in board.unknowns} >= {"research_relevance"}
+    assert "direct_company_materials" not in {claim.predicate for claim in board.unknowns}

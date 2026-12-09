@@ -409,6 +409,11 @@ export interface ResearchBoard {
   coverage: {
     direct_material_count: number;
     direct_candidate_count: number;
+    included_low_relevance_count?: number;
+    excluded_low_relevance_count?: number;
+    excluded_mention_count?: number;
+    excluded_market_roundup_count?: number;
+    include_low_relevance?: boolean;
     upstream_only_count: number;
     publisher_counts: Record<string, number>;
     model_decision_counts: Record<string, number>;

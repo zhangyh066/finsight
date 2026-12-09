@@ -1,7 +1,10 @@
-export function EmptyState({ title, detail, limitations = [] }: {
+import type { ReactNode } from "react";
+
+export function EmptyState({ title, detail, limitations = [], children }: {
   title: string;
   detail: string;
   limitations?: string[];
+  children?: ReactNode;
 }) {
   return (
     <section className="empty-state">
@@ -13,6 +16,7 @@ export function EmptyState({ title, detail, limitations = [] }: {
           {limitations.map((item) => <li key={item}>{item}</li>)}
         </ul>
       )}
+      {children && <div className="empty-actions">{children}</div>}
     </section>
   );
 }

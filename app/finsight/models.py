@@ -704,6 +704,7 @@ class ResearchBoardRequest(BaseModel):
     published_before: datetime | None = None
     limit: int = Field(default=20, ge=1, le=50)
     comparison_limit: int = Field(default=10, ge=0, le=30)
+    include_low_relevance: bool = False
 
 
 class ResearchCompareRequest(BaseModel):

@@ -11,6 +11,7 @@ from app.finsight.models import (
     ResearchBoardResponse,
     ResearchCompareResponse,
 )
+from app.finsight.relevance import assess_company_relevance
 from app.finsight.research_board_store import ResearchBoardRepository
 from app.schemas import utc_now
 from app.services.evidence_registry import EvidenceRegistry
@@ -46,7 +47,19 @@ class FinSightResearchBoardService:
         direct = [item for item in direct if item.news.content]
         direct.sort(key=self._published_key, reverse=True)
         candidate_count = len(direct)
-        items = direct[:request.limit]
+        relevance = {item.news_id: assess_company_relevance(company, item.news) for item in direct}
+        relevant = [
+            item for item in direct
+            if request.include_low_relevance or relevance[item.news_id].level == "headline"
+        ]
+        excluded_count = candidate_count - len(relevant)
+        exclusion_counts = {
+            level: 0 if request.include_low_relevance else sum(
+                assessment.level == level for assessment in relevance.values()
+            )
+            for level in ("mention", "market_roundup")
+        }
+        items = relevant[:request.limit]
         registry = EvidenceRegistry()
         ledger = FinSightClaimBuilder(company, registry, self._analyses()).build(items)
         comparisons = compare_items(items, items, company, limit=request.comparison_limit)
@@ -61,11 +74,17 @@ class FinSightResearchBoardService:
                 missing_materials=missing,
             ))
 
-        if not items:
+        if not direct:
             unknown(
                 "direct_company_materials",
                 "当前时间和公司关联范围内没有可直接使用的原始材料。",
                 ["包含企业名称或股票代码、来源链接和发布时间的原始材料"],
+            )
+        elif not items:
+            unknown(
+                "research_relevance",
+                "直接材料均未通过默认研究相关性筛选；可以显式纳入低相关材料后重新核查。",
+                ["标题直接涉及该企业、且具有具体公司事件或经营信息的材料"],
             )
         if any(item.news.content_scope != "full_text" for item in items):
             unknown(
@@ -101,6 +120,7 @@ class FinSightResearchBoardService:
             "question": request.question,
             "published_after": request.published_after.isoformat() if request.published_after else None,
             "published_before": request.published_before.isoformat() if request.published_before else None,
+            "include_low_relevance": request.include_low_relevance,
             "items": [
                 {"news_id": item.news_id, "content_hash": item.news.content_hash}
                 for item in items
@@ -122,8 +142,14 @@ class FinSightResearchBoardService:
             "来源陈述与原文一致不等于事实已独立验证；候选对照也不判断哪一来源真实。",
             f"当前使用 {len(items)} 份直接材料，另有 {upstream_only_count} 份 upstream_only 线索未进入公司结论。",
         ]
-        if candidate_count > len(items):
-            limitations.append(f"直接材料共 {candidate_count} 份，本板按上限使用 {len(items)} 份。")
+        if excluded_count:
+            limitations.append(
+                f"默认隔离了 {excluded_count} 份低相关提及或多股行情汇总；它们仍保留在新闻底账，不计入本板结论。"
+            )
+        if request.include_low_relevance:
+            limitations.append("本次显式纳入低相关提及和行情汇总，分栏数量不代表高相关公司事件数量。")
+        if len(relevant) > len(items):
+            limitations.append(f"符合本次相关性范围的材料共 {len(relevant)} 份，本板按上限使用 {len(items)} 份。")
         status = "missing" if not ledger.claims else "partial"
         response = ResearchBoardResponse(
             board_id=f"board:{uuid4().hex}",
@@ -141,6 +167,13 @@ class FinSightResearchBoardService:
             coverage={
                 "direct_material_count": len(items),
                 "direct_candidate_count": candidate_count,
+                "included_low_relevance_count": sum(
+                    relevance[item.news_id].level != "headline" for item in items
+                ),
+                "excluded_low_relevance_count": excluded_count,
+                "excluded_mention_count": exclusion_counts["mention"],
+                "excluded_market_roundup_count": exclusion_counts["market_roundup"],
+                "include_low_relevance": request.include_low_relevance,
                 "upstream_only_count": upstream_only_count,
                 "publisher_counts": publishers,
                 "model_decision_counts": decisions,
