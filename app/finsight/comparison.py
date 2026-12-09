@@ -33,7 +33,7 @@ def extract_assertions(company: CompanyWatchItem | str, item: CompanyNewsItem) -
     record = item.news
     text = f"{record.title}\n{record.content}"
     subject = company.display_name if isinstance(company, CompanyWatchItem) else company
-    evidence_id = f"news:{record.news_id}:article"
+    evidence_id = f"{record.news_id}:article"
     assertions = []
     for raw in _segments(text):
         metrics = [metric for metric, aliases in ALIAS_GROUPS.items() if any(alias in raw for alias in aliases)]

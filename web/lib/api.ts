@@ -215,6 +215,26 @@ export interface AgentToolTrace {
   error: string | null;
 }
 
+export interface AgentConversationContext {
+  active_company_name: string | null;
+  active_stock_code: string | null;
+  active_event_id: string | null;
+  time_scope: string;
+  start_at: string | null;
+  end_at: string | null;
+  focused_evidence_ids: string[];
+  last_resolved_question: string | null;
+}
+
+export interface AgentQueryRewrite {
+  status: "not_needed" | "applied" | "fallback" | "needs_clarification";
+  method: "none" | "rules" | "qwen3_base" | "rules_fallback";
+  query: string;
+  reason: string | null;
+  model: string | null;
+  inherit_time: boolean;
+}
+
 export interface AgentResponse {
   session_id: string;
   question: string;
@@ -236,6 +256,11 @@ export interface AgentResponse {
   limitations: string[];
   errors: string[];
   created_at: string;
+  conversation_id: string | null;
+  parent_session_id: string | null;
+  resolved_question: string | null;
+  query_rewrite: AgentQueryRewrite | null;
+  conversation_context: AgentConversationContext | null;
 }
 
 export interface FinSightStats {

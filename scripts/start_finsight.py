@@ -291,7 +291,10 @@ def ensure_fincuge(mode: str, environment: dict[str, str], services: list[Servic
     })
     service = Service(
         "fincuge",
-        [str(python), "-u", str(root / "webui.py"), "--host", HOST, "--port", str(port)],
+        [
+            str(python), "-u", str(ROOT / "scripts" / "fincuge_bridge.py"),
+            "--root", str(root), "--host", HOST, "--port", str(port),
+        ],
         model_environment,
         root,
     )

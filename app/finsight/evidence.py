@@ -5,7 +5,7 @@ from app.schemas import EvidenceItem
 def article_evidence(company: CompanyWatchItem, item: CompanyNewsItem) -> EvidenceItem:
     record = item.news
     return EvidenceItem(
-        evidence_id=f"news:{record.news_id}:article",
+        evidence_id=f"{record.news_id}:article",
         kind="news_article",
         company_id=company.company_id,
         source=record.publisher,

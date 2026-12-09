@@ -246,6 +246,8 @@ def test_local_fincuge_uses_its_own_environment_and_offline_model_files(tmp_path
     assert len(services) == len(waits) == 1
     service = services[0]
     assert service.command[0] == str(python)
+    assert service.command[2].endswith("fincuge_bridge.py")
+    assert "--root" in service.command
     assert service.cwd == root
     assert service.environment["HF_HUB_OFFLINE"] == "1"
     assert service.environment["TRANSFORMERS_OFFLINE"] == "1"

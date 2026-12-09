@@ -60,6 +60,28 @@ class FinCUGEAdapter:
             raise AdapterError("FinCUGE", "inference_incomplete", f"FinCUGE {task} 未完成有效推理")
         return result
 
+    def base_generate(self, messages: list[dict[str, str]], max_new_tokens: int = 220) -> dict[str, Any]:
+        if not messages or not 1 <= max_new_tokens <= 256:
+            raise AdapterError("FinCUGE", "invalid_base_request", "底座生成参数无效")
+        try:
+            with self._inference_lock:
+                with self._client() as client:
+                    response = client.post(
+                        "/api/base/generate",
+                        json={"messages": messages, "max_new_tokens": max_new_tokens},
+                    )
+                    response.raise_for_status()
+                    result = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise AdapterError("FinCUGE", "base_generation_failed", f"Qwen3 底座生成失败：{type(exc).__name__}") from exc
+        if (
+            result.get("status") != "completed"
+            or result.get("adapter") != "none"
+            or not isinstance(result.get("text"), str)
+        ):
+            raise AdapterError("FinCUGE", "base_generation_incomplete", "Qwen3 底座未确认无 Adapter 生成")
+        return result
+
     def analyze(self, text: str, event_type: str = "无") -> dict[str, Any]:
         with self._inference_lock:
             emotion = self.infer("emotion", text)

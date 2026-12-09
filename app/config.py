@@ -18,6 +18,7 @@ class Settings:
     http_timeout_seconds: float = float(os.getenv("FIP_HTTP_TIMEOUT_SECONDS", "10"))
     health_timeout_seconds: float = float(os.getenv("FIP_HEALTH_TIMEOUT_SECONDS", "3"))
     fincuge_timeout_seconds: float = float(os.getenv("FIP_FINCUGE_TIMEOUT_SECONDS", "120"))
+    fincuge_base_rewrite_enabled: bool = os.getenv("FIP_FINCUGE_BASE_REWRITE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
     mineru_timeout_seconds: float = float(os.getenv("FIP_MINERU_TIMEOUT_SECONDS", "120"))
     finsight_http_timeout_seconds: float = float(os.getenv("FIP_FINSIGHT_HTTP_TIMEOUT_SECONDS", "30"))
     finsight_retrieval_timeout_seconds: float = float(os.getenv("FIP_FINSIGHT_RETRIEVAL_TIMEOUT_SECONDS", "300"))

@@ -12,7 +12,7 @@ def main():
     if settings.finsight_briefing_store == "postgres":
         skip_tables.add("briefings")
     if settings.finsight_agent_store == "postgres":
-        skip_tables.update({"agent_sessions", "agent_tool_logs"})
+        skip_tables.update({"agent_sessions", "agent_tool_logs", "agent_conversations"})
     if settings.finsight_topic_store == "postgres":
         skip_tables.update({"topics", "news_topics", "topic_runs"})
     migration = PostgresBusinessMigration(

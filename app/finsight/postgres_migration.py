@@ -172,7 +172,7 @@ class PostgresBusinessMigration:
                 )
 
     @staticmethod
-    def _guard_agent_state(connection, session_rows, log_rows):
+    def _guard_agent_state(connection, session_rows, log_rows, conversation_rows):
         target_sessions = connection.execute(
             "SELECT session_id,record_json FROM agent_sessions"
         ).fetchall()
@@ -201,6 +201,17 @@ class PostgresBusinessMigration:
         if target_log_ids - source_log_ids:
             raise RuntimeError(
                 "PostgreSQL Agent 会话或工具日志已分叉，禁止用 SQLite 覆盖；"
+                "若 PostgreSQL 是运行后端，请设置 FIP_FINSIGHT_AGENT_STORE=postgres"
+            )
+        target_conversation_ids = {
+            row[0] for row in connection.execute(
+                "SELECT conversation_id FROM agent_conversations"
+            ).fetchall()
+        }
+        source_conversation_ids = {row["conversation_id"] for row in conversation_rows}
+        if target_conversation_ids - source_conversation_ids:
+            raise RuntimeError(
+                "PostgreSQL Agent 对话状态已分叉，禁止用 SQLite 覆盖；"
                 "若 PostgreSQL 是运行后端，请设置 FIP_FINSIGHT_AGENT_STORE=postgres"
             )
 
@@ -267,11 +278,14 @@ class PostgresBusinessMigration:
                 self._guard_scheduler_state(connection, rows_by_table["scheduler_state"])
             if "briefings" not in self.skip_tables:
                 self._guard_briefings(connection, rows_by_table["briefings"])
-            if "agent_sessions" not in self.skip_tables and "agent_tool_logs" not in self.skip_tables:
+            if all(name not in self.skip_tables for name in (
+                "agent_sessions", "agent_tool_logs", "agent_conversations"
+            )):
                 self._guard_agent_state(
                     connection,
                     rows_by_table["agent_sessions"],
                     rows_by_table["agent_tool_logs"],
+                    rows_by_table["agent_conversations"],
                 )
             if all(name not in self.skip_tables for name in ("topics", "news_topics", "topic_runs")):
                 self._guard_topics(

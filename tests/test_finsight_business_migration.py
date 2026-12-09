@@ -115,6 +115,8 @@ class EchoConnection:
             return Result([(row[0], row[4]) for row in self.rows["agent_sessions"].values()])
         if sql == "SELECT id FROM agent_tool_logs":
             return Result([(row[0],) for row in self.rows["agent_tool_logs"].values()])
+        if sql == "SELECT conversation_id FROM agent_conversations":
+            return Result([(row[0],) for row in self.rows["agent_conversations"].values()])
         if sql == "SELECT topic_id,definition_json FROM topics":
             return Result([(row[0], row[3]) for row in self.rows["topics"].values()])
         if sql == "SELECT news_id,topic_id,input_hash,match_version FROM news_topics":
@@ -182,7 +184,7 @@ def test_migration_is_repeatable_and_preserves_values_as_parameters(tmp_path):
     first = migration.migrate()
     second = migration.migrate()
     assert first == second
-    assert first["table_count"] == 17
+    assert first["table_count"] == 18
     assert first["migrated_row_count"] == 5
     assert first["runtime_backend"] == "sqlite"
     assert first["tables"]["news"]["verification"] == "exact_ordered_rows"
@@ -243,7 +245,7 @@ def test_postgres_runtime_scheduler_state_is_excluded_from_sqlite_migration(tmp_
         skip_tables={"scheduler_state"},
     )
     result = migration.migrate()
-    assert result["table_count"] == 16
+    assert result["table_count"] == 17
     assert result["migrated_row_count"] == 4
     assert result["skipped_tables"] == ["scheduler_state"]
     assert result["runtime_backend"] == "mixed"
@@ -292,7 +294,7 @@ def test_postgres_runtime_briefings_are_excluded_with_scheduler_state(tmp_path):
         skip_tables={"scheduler_state", "briefings"},
     )
     result = migration.migrate()
-    assert result["table_count"] == 15
+    assert result["table_count"] == 16
     assert result["migrated_row_count"] == 4
     assert result["skipped_tables"] == ["briefings", "scheduler_state"]
     assert connection.rows["briefings"][("briefing:postgres-new",)] == sentinel
@@ -343,13 +345,13 @@ def test_all_postgres_runtime_tables_are_excluded_together(tmp_path):
     migration = PostgresBusinessMigration(
         path,
         PgVectorNewsStore("postgresql://unused", connection_factory=lambda: connection),
-        skip_tables={"scheduler_state", "briefings", "agent_sessions", "agent_tool_logs"},
+        skip_tables={"scheduler_state", "briefings", "agent_sessions", "agent_tool_logs", "agent_conversations"},
     )
     result = migration.migrate()
     assert result["table_count"] == 13
     assert result["migrated_row_count"] == 2
     assert result["skipped_tables"] == [
-        "agent_sessions", "agent_tool_logs", "briefings", "scheduler_state",
+        "agent_conversations", "agent_sessions", "agent_tool_logs", "briefings", "scheduler_state",
     ]
     assert connection.rows["agent_sessions"][("session:postgres-new",)] == session
     assert connection.rows["agent_tool_logs"][(99,)] == log
@@ -398,7 +400,7 @@ def test_topic_runtime_tables_are_excluded_with_other_backends(tmp_path):
         path,
         PgVectorNewsStore("postgresql://unused", connection_factory=lambda: connection),
         skip_tables={
-            "scheduler_state", "briefings", "agent_sessions", "agent_tool_logs",
+            "scheduler_state", "briefings", "agent_sessions", "agent_tool_logs", "agent_conversations",
             "topics", "news_topics", "topic_runs",
         },
     )
@@ -406,7 +408,7 @@ def test_topic_runtime_tables_are_excluded_with_other_backends(tmp_path):
     assert result["table_count"] == 10
     assert result["migrated_row_count"] == 2
     assert result["skipped_tables"] == [
-        "agent_sessions", "agent_tool_logs", "briefings",
+        "agent_conversations", "agent_sessions", "agent_tool_logs", "briefings",
         "news_topics", "scheduler_state", "topic_runs", "topics",
     ]
     assert connection.rows["topic_runs"][("topic-run:new",)] == run
@@ -450,3 +452,19 @@ def test_unknown_migration_skip_table_is_rejected(tmp_path):
             PgVectorNewsStore("postgresql://unused"),
             skip_tables={"unknown"},
         )
+
+
+def test_extra_postgres_conversation_blocks_unconfigured_migration(tmp_path):
+    path = tmp_path / "finsight.db"
+    populate_source(path)
+    connection = EchoConnection()
+    connection.rows["agent_conversations"][("conv:postgres-new",)] = (
+        "conv:postgres-new", NOW.isoformat(), NOW.isoformat(), "{}",
+    )
+    migration = PostgresBusinessMigration(
+        path, PgVectorNewsStore("postgresql://unused", connection_factory=lambda: connection),
+    )
+
+    with pytest.raises(RuntimeError, match="Agent 对话状态已分叉"):
+        migration.migrate()
+    assert connection.rows["news"] == {}

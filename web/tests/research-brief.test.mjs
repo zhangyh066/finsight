@@ -26,7 +26,7 @@ const board = {
     predicate: "positive_source_expression",
     value: "宁德时代完成合作备案",
     period: null,
-    evidence_ids: ["news:news:1:article"],
+    evidence_ids: ["news:1:article"],
     quote_start: 0,
     quote_end: 10,
     limitations: ["只表示来源表述"],
@@ -34,7 +34,7 @@ const board = {
   perspectives: { "claim:1": "positive" },
   decisions: { "claim:1": "hint" },
   evidence: [{
-    evidence_id: "news:news:1:article",
+    evidence_id: "news:1:article",
     kind: "news_article",
     title: "宁德时代完成合作备案",
     source: "真实来源",
@@ -78,7 +78,7 @@ test("research Markdown exports real claims, citations and gaps without balancin
   const markdown = buildResearchMarkdown(board);
   assert.match(markdown, /宁德时代完成合作备案/);
   assert.match(markdown, /https:\/\/example.com\/article/);
-  assert.match(markdown, /news:news:1:article/);
+  assert.match(markdown, /news:1:article/);
   assert.match(markdown, /来源独立性未核查/);
   assert.match(markdown, /当前没有此类材料，未为平衡观点补造内容/);
   assert.match(markdown, /1 份低相关材料被隔离/);

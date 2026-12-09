@@ -624,6 +624,15 @@ def create_finsight_router(
             raise HTTPException(status_code=503, detail="FinSight Agent 未配置")
         return agent.repository.list(limit)
 
+    @router.get("/agent/conversations/{conversation_id}", response_model=list[AgentResponse])
+    def agent_conversation(
+        conversation_id: str = Path(pattern=r"^conv:[0-9a-f]{32}$"),
+        limit: int = Query(default=50, ge=1, le=100),
+    ):
+        if agent is None:
+            raise HTTPException(status_code=503, detail="FinSight Agent 未配置")
+        return agent.repository.history(conversation_id, limit=limit)
+
     @router.get("/agent/sessions/{session_id}", response_model=AgentResponse)
     def agent_session(session_id: str):
         if agent is None:

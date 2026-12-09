@@ -1,10 +1,11 @@
+import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
 
 from app.finsight.agent_store import AgentRepository, PostgresAgentRepository
-from app.finsight.models import AgentCoverage, AgentResponse, AgentToolTrace
+from app.finsight.models import AgentConversationContext, AgentCoverage, AgentResponse, AgentToolTrace
 from app.finsight.store import SQLiteFinSightStore
 
 
@@ -54,6 +55,7 @@ class Result:
 class Connection:
     def __init__(self):
         self.sessions = {}
+        self.conversations = {}
         self.logs = []
         self.calls = []
 
@@ -70,7 +72,18 @@ class Connection:
     def execute(self, sql, parameters=None):
         self.calls.append((sql, parameters))
         if sql.startswith("INSERT INTO agent_sessions"):
-            self.sessions[parameters[0]] = (*parameters[:4], parameters[4].obj)
+            self.sessions[parameters[0]] = (*parameters[:4], parameters[4].obj, *parameters[5:])
+            return Result(rowcount=1)
+        if sql.startswith("INSERT INTO agent_conversations"):
+            self.conversations.setdefault(
+                parameters[0], (parameters[0], parameters[1], parameters[2], parameters[3].obj)
+            )
+            return Result(rowcount=1)
+        if sql.startswith("UPDATE agent_conversations"):
+            previous = self.conversations[parameters[2]]
+            self.conversations[parameters[2]] = (
+                previous[0], previous[1], parameters[0], parameters[1].obj
+            )
             return Result(rowcount=1)
         if sql.startswith("INSERT INTO agent_tool_logs"):
             self.logs.append((
@@ -84,11 +97,28 @@ class Connection:
             previous = self.sessions[parameters[2]]
             self.sessions[parameters[2]] = (
                 previous[0], previous[1], previous[2], parameters[0], parameters[1].obj,
+                *previous[5:],
             )
             return Result(rowcount=1)
         if sql.startswith("SELECT record_json FROM agent_sessions WHERE session_id="):
             row = self.sessions.get(parameters[0])
             return Result([(row[4],)] if row else [])
+        if sql.startswith("SELECT COALESCE(MAX(turn_sequence),0)+1"):
+            sequences = [
+                row[8] or 0 for row in self.sessions.values()
+                if len(row) > 8 and row[5] == parameters[0]
+            ]
+            return Result([(max(sequences, default=0) + 1,)])
+        if sql.startswith("SELECT context_json FROM agent_conversations"):
+            row = self.conversations.get(parameters[0])
+            return Result([(row[3],)] if row else [])
+        if sql.startswith("SELECT record_json FROM agent_sessions WHERE conversation_id="):
+            rows = [
+                row for row in self.sessions.values()
+                if len(row) > 5 and row[5] == parameters[0] and row[3] != "running"
+            ]
+            rows.sort(key=lambda row: (row[8] or 0, row[2], row[0]), reverse=True)
+            return Result([(row[4],) for row in rows[:parameters[1]]])
         if sql.startswith("SELECT record_json FROM agent_sessions WHERE status<>'running'"):
             rows = [row for row in self.sessions.values() if row[3] != "running"]
             rows.sort(key=lambda row: (row[2], row[0]), reverse=True)
@@ -145,3 +175,85 @@ def test_postgres_agent_schema_and_json_text(tmp_path):
     )
     assert repository.get(result.session_id) == result
     assert repository.list() == [result]
+
+
+def test_sqlite_legacy_agent_sessions_are_migrated_before_conversation_index(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    with sqlite3.connect(store.database_path) as connection:
+        connection.execute("""
+            CREATE TABLE agent_sessions (
+                session_id TEXT PRIMARY KEY,
+                question TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                status TEXT NOT NULL,
+                record_json TEXT NOT NULL
+            )
+        """)
+
+    repository = AgentRepository(store)
+    repository.start(
+        "session:new", "问题", NOW,
+        conversation_id="conv:" + "a" * 32,
+        resolved_question="改写后的问题",
+        turn_sequence=1,
+    )
+    with sqlite3.connect(store.database_path) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(agent_sessions)")}
+        indexes = {row[1] for row in connection.execute("PRAGMA index_list(agent_sessions)")}
+
+    assert {"conversation_id", "parent_session_id", "resolved_question", "turn_sequence"} <= columns
+    assert "idx_agent_sessions_conversation" in indexes
+    assert repository.context("conv:" + "a" * 32) is not None
+
+
+def test_postgres_conversation_context_and_history_match_sqlite(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    sqlite = AgentRepository(store)
+    connection = Connection()
+    postgres = PostgresAgentRepository(store, "postgresql://unused", lambda: connection)
+    conversation_id = "conv:" + "b" * 32
+    context = AgentConversationContext(
+        active_company_name="宁德时代",
+        active_stock_code="300750",
+        focused_evidence_ids=["news:" + "1" * 24 + ":article"],
+        last_resolved_question="宁德时代近期经营怎么样？",
+    )
+    result = response().model_copy(update={
+        "conversation_id": conversation_id,
+        "resolved_question": "宁德时代近期经营怎么样？",
+        "conversation_context": context,
+    })
+
+    for repository in (sqlite, postgres):
+        repository.start(
+            result.session_id, result.question, NOW,
+            conversation_id=conversation_id,
+            resolved_question=result.resolved_question,
+            turn_sequence=1,
+        )
+        repository.finish(result)
+        assert repository.context(conversation_id) == context
+        assert repository.history(conversation_id) == [result]
+
+
+def test_turn_sequence_does_not_stop_at_the_history_window(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    sqlite = AgentRepository(store)
+    connection = Connection()
+    postgres = PostgresAgentRepository(store, "postgresql://unused", lambda: connection)
+    conversation_id = "conv:" + "c" * 32
+
+    for repository in (sqlite, postgres):
+        for index in range(1, 11):
+            result = response().model_copy(update={
+                "session_id": f"session:{index}",
+                "conversation_id": conversation_id,
+            })
+            repository.start(
+                result.session_id, result.question, NOW,
+                conversation_id=conversation_id,
+                turn_sequence=repository.next_sequence(conversation_id),
+            )
+            repository.finish(result)
+        assert len(repository.history(conversation_id)) == 8
+        assert repository.next_sequence(conversation_id) == 11

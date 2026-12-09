@@ -142,7 +142,7 @@ def test_news_question_returns_real_source_claims(tmp_path):
     assert response.status == "partial"
     assert len(response.claims) == 1
     assert response.claims[0].claim_type == "source_statement"
-    assert response.evidence[0].evidence_id == f"news:{records[2].news_id}:article"
+    assert response.evidence[0].evidence_id == f"{records[2].news_id}:article"
     assert [trace.tool for trace in response.tool_trace] == ["search_news"]
 
 
@@ -155,8 +155,8 @@ def test_event_question_combines_tools_without_duplicate_evidence(tmp_path):
     assert [trace.tool for trace in response.tool_trace] == ["search_news", "search_events", "get_event_detail"]
     ids = {item.evidence_id for item in response.evidence}
     assert len(ids) == len(response.evidence) == 3
-    assert f"event:{event_id}:archive" in ids
-    assert f"news:{records[3].news_id}:article" not in ids
+    assert f"{event_id}:archive" in ids
+    assert f"{records[3].news_id}:article" not in ids
     assert any(claim.claim_type == "fact" and "2 篇材料" in claim.text for claim in response.claims)
 
 
@@ -264,3 +264,79 @@ def test_tool_failure_returns_error_without_claims(tmp_path):
     assert "新闻中心重建索引" in response.direct_answer
     assert "工具执行或证据校验失败" not in response.direct_answer
     assert agent.repository.get(response.session_id).status == "error"
+
+
+def test_follow_up_inherits_company_time_and_parent_without_reusing_old_answer(tmp_path):
+    agent, _, _ = build_agent(tmp_path)
+    bank_news = make_news(
+        "bank-follow-up", "平安银行发布经营公告", "平安银行公布经营变化与风险说明。"
+    )
+    agent.tools.news.upsert(bank_news)
+    companies = CompanyRepository(agent.tools.news)
+    companies.register("000001", "平安银行")
+    agent.companies = companies
+
+    first = agent.run(AgentAskRequest(question="平安银行最近一周经营怎么样？", top_k=3))
+    second = agent.run(AgentAskRequest(
+        question="那它的风险呢？", top_k=3, conversation_id=first.conversation_id
+    ))
+
+    assert first.conversation_id == second.conversation_id
+    assert first.session_id != second.session_id
+    assert second.parent_session_id == first.session_id
+    assert "平安银行" in second.resolved_question
+    assert second.query_rewrite.method == "rules"
+    assert second.query_rewrite.inherit_time is True
+    assert second.coverage.start_at == first.coverage.start_at
+    assert second.coverage.scope.endswith("（继承上一轮）")
+    assert second.conversation_context.active_stock_code == "000001"
+    assert len(agent.repository.history(first.conversation_id)) == 2
+
+
+def test_ordinal_follow_up_uses_previous_ordered_news_evidence(tmp_path):
+    agent, records, _ = build_agent(tmp_path)
+    first = agent.run(AgentAskRequest(
+        question="国家统计局工业企业利润有哪些相关事件？", top_k=3
+    ))
+    second = agent.run(AgentAskRequest(
+        question="对比刚才前两篇", conversation_id=first.conversation_id
+    ))
+
+    assert second.status == "available"
+    assert second.query_rewrite.method == "rules"
+    assert [trace.tool for trace in second.tool_trace] == ["compare_news"]
+    assert {item.evidence_id for item in second.evidence} == {
+        f"{records[0].news_id}:article", f"{records[1].news_id}:article"
+    }
+
+
+def test_ambiguous_follow_up_does_not_search_or_invent_context(tmp_path):
+    agent, _, _ = build_agent(tmp_path)
+    response = agent.run(AgentAskRequest(question="那它的风险呢？"))
+
+    assert response.status == "needs_input"
+    assert response.tool_trace == []
+    assert response.evidence == []
+    assert response.query_rewrite.status == "needs_clarification"
+    assert response.conversation_id.startswith("conv:")
+
+
+def test_conversation_api_replays_turns_in_chronological_order(tmp_path):
+    agent, _, _ = build_agent(tmp_path)
+    app = FastAPI()
+    app.include_router(create_finsight_router(agent.tools.news, object(), agent=agent))
+    client = TestClient(app)
+    first = client.post(
+        "/api/finsight/agent/chat", json={"question": "最近一周人工智能产业有哪些变化？"}
+    ).json()
+    client.post("/api/finsight/agent/chat", json={
+        "question": "继续说刚才那个人工智能事件", "conversation_id": first["conversation_id"]
+    })
+
+    response = client.get(f"/api/finsight/agent/conversations/{first['conversation_id']}")
+    assert response.status_code == 200
+    turns = response.json()
+    assert len(turns) == 2
+    assert turns[0]["session_id"] == first["session_id"]
+    assert turns[1]["parent_session_id"] == first["session_id"]
+    assert turns[1]["resolved_question"]

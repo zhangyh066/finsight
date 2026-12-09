@@ -328,7 +328,7 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 
 返回真实 news_id、标题、原始链接、发布时间、feed 摘要和 `retrieval_method=hybrid_rrf`。`score` 是 RRF 排名分，不是概率；`semantic_score` 是 BGE 余弦相似度；`lexical_score` 是可解释词法命中；`recall_sources` 区分 `vector / lexical / vector+lexical`。语义相似和词法命中只表示候选相关，不证明同一事件、事实相同或因果关系。没有词法命中时明确提示仅为语义近邻。索引过期返回 409，索引缺失或子进程失败明确报错，不调用生成模型补答案。
 
-构建命令：`PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_build_index.py`。文件索引是默认兼容实现；另有已验证的 PostgreSQL + pgvector 后端，使用 `FIP_FINSIGHT_RETRIEVAL_BACKEND=pgvector` 和 `FIP_FINSIGHT_PG_DSN` 启用。向量迁移见 `scripts/finsight_migrate_postgres.py`、`docs/PostgreSQL本地启动.md` 和 `docs/FinSight-PostgreSQL检索第十阶段.md`。17 张 FinSight 业务表可用 `scripts/finsight_migrate_business_postgres.py` 复制并逐行核验。调度状态、简报、Agent 会话日志和主题可分别通过 `FIP_FINSIGHT_SCHEDULER_STORE=postgres`、`FIP_FINSIGHT_BRIEFING_STORE=postgres`、`FIP_FINSIGHT_AGENT_STORE=postgres`、`FIP_FINSIGHT_TOPIC_STORE=postgres` 切换运行时，迁移会跳过对应运行表并检测分叉；其他业务读写仍为 SQLite，旧 `platform.db` 不在该脚本范围内，详见 `docs/FinSight-PostgreSQL业务迁移第十二阶段.md`、`docs/FinSight-PostgreSQL简报运行时第二十四阶段.md`、`docs/FinSight-PostgreSQL-Agent运行时第二十五阶段.md` 和 `docs/FinSight-PostgreSQL主题运行时第二十六阶段.md`。
+构建命令：`PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_build_index.py`。文件索引是默认兼容实现；另有已验证的 PostgreSQL + pgvector 后端，使用 `FIP_FINSIGHT_RETRIEVAL_BACKEND=pgvector` 和 `FIP_FINSIGHT_PG_DSN` 启用。向量迁移见 `scripts/finsight_migrate_postgres.py`、`docs/PostgreSQL本地启动.md` 和 `docs/FinSight-PostgreSQL检索第十阶段.md`。18 张 FinSight 业务表可用 `scripts/finsight_migrate_business_postgres.py` 复制并逐行核验。调度状态、简报、Agent 会话日志和主题可分别通过 `FIP_FINSIGHT_SCHEDULER_STORE=postgres`、`FIP_FINSIGHT_BRIEFING_STORE=postgres`、`FIP_FINSIGHT_AGENT_STORE=postgres`、`FIP_FINSIGHT_TOPIC_STORE=postgres` 切换运行时，迁移会跳过对应运行表并检测分叉；其他业务读写仍为 SQLite，旧 `platform.db` 不在该脚本范围内，详见 `docs/FinSight-PostgreSQL业务迁移第十二阶段.md`、`docs/FinSight-PostgreSQL简报运行时第二十四阶段.md`、`docs/FinSight-PostgreSQL-Agent运行时第二十五阶段.md` 和 `docs/FinSight-PostgreSQL主题运行时第二十六阶段.md`。
 
 ## FinSight 候选事件与复核
 
@@ -377,11 +377,23 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 
 ### `POST /api/finsight/agent/chat`
 
+首轮请求：
+
 ```json
-{"question": "国家统计局1—10月份工业企业利润有哪些相关事件？", "top_k": 3}
+{"question": "宁德时代近期经营怎么样？", "top_k": 3}
 ```
 
-`question` 最长 2000 字符，`top_k` 为 1–10。每次最多 4 次工具调用、最长 30 秒。工具仅限 search_news、search_events、get_event_detail、get_news_detail、compare_news，不开放 SQL、任意 URL、EFDW 写操作或事件确认。
+同一对话的后续请求传入首轮返回的 `conversation_id`：
+
+```json
+{"question": "那它的风险呢？", "top_k": 3, "conversation_id": "conv:<32位小写十六进制>"}
+```
+
+`question` 最长 2000 字符，`top_k` 为 1–10。每次生成新的 `session_id` 作为审计轮次，并通过 `parent_session_id` 关联上一轮。`resolved_question` 是实际用于检索的独立问题，`query_rewrite` 记录规则或 `qwen3_base` 改写方式，`conversation_context` 保存企业、时间、事件和有序证据 ID。历史回答不会直接作为新事实。
+
+多轮设计面向 3–5 轮短连续研究，不承诺开放长对话。规则优先处理明确的企业指代、时间继承和“前两篇/第二条”等证据序号。规则无法明确时，可调用共享 Qwen3 原始底座，仅输出查询 JSON；底座与三个 LoRA 共用一份权重并在同一锁内串行执行。改写结果丢失当前企业、引入上下文之外的证据 ID、包含链接、超时或服务不可用时返回 needs_input，不执行模糊检索。`FIP_FINCUGE_BASE_REWRITE_ENABLED=false` 可关闭底座改写，规则与证据回答仍可用。
+
+每次最多 4 次工具调用、最长 30 秒。工具仅限 search_news、search_events、get_event_detail、get_news_detail、compare_news，不开放 SQL、任意 URL、EFDW 写操作或事件确认。
 
 返回：
 
@@ -392,8 +404,13 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 - `unknowns`：缺失主体、材料或事件档案。
 - `tool_trace`：参数、状态、耗时、返回 ID 和错误。
 - `coverage`：时间范围、索引 manifest、词法命中和最高语义分。
+- `conversation_id / parent_session_id / resolved_question / query_rewrite / conversation_context`：多轮继承与审计信息；旧记录可为空。
 
 指定公司及其别名必须在原文直接出现；通用公司经营问题也要求公司名称直接命中。低分语义近邻和其它报告期新闻不得用来支持企业结论。未知 evidence_id、原文不含引用或规则不允许时，回答失败而不输出伪造事实。
+
+### `GET /api/finsight/agent/conversations/{conversation_id}`
+
+按 `turn_sequence` 顺序返回一段对话的完整轮次，支持 `limit=1–100`，默认 50。用于前端刷新后的消息与结构化上下文恢复；不会自动把旧证据作为新一轮结论。新证据 ID 统一为 `news:<id>:article` 和 `event:<id>:archive`；早期快照中的双前缀记录保持原样用于审计，不回写篡改历史。
 
 ### `GET /api/finsight/agent/sessions`
 

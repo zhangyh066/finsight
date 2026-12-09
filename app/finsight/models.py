@@ -677,9 +677,30 @@ class AgentCoverage(BaseModel):
     result_count: int = 0
 
 
+class AgentConversationContext(BaseModel):
+    active_company_name: str | None = None
+    active_stock_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+    active_event_id: str | None = None
+    time_scope: str = "当前索引全部时间范围"
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    focused_evidence_ids: list[str] = Field(default_factory=list)
+    last_resolved_question: str | None = None
+
+
+class AgentQueryRewrite(BaseModel):
+    status: Literal["not_needed", "applied", "fallback", "needs_clarification"]
+    method: Literal["none", "rules", "qwen3_base", "rules_fallback"]
+    query: str
+    reason: str | None = None
+    model: str | None = None
+    inherit_time: bool = False
+
+
 class AgentAskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=5, ge=1, le=10)
+    conversation_id: str | None = Field(default=None, pattern=r"^conv:[0-9a-f]{32}$")
 
 
 class AgentResponse(BaseModel):
@@ -695,6 +716,11 @@ class AgentResponse(BaseModel):
     limitations: list[str]
     errors: list[str]
     created_at: datetime
+    conversation_id: str | None = Field(default=None, pattern=r"^conv:[0-9a-f]{32}$")
+    parent_session_id: str | None = None
+    resolved_question: str | None = None
+    query_rewrite: AgentQueryRewrite | None = None
+    conversation_context: AgentConversationContext | None = None
 
 
 class ResearchBoardRequest(BaseModel):

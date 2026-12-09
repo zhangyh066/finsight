@@ -6,9 +6,11 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from app.finsight.agent_tools import AgentError, article_evidence, event_evidence
+from app.finsight.conversation import ConversationResolver
 from app.finsight.models import (
     AgentAskRequest,
     AgentClaim,
+    AgentConversationContext,
     AgentCoverage,
     AgentResponse,
     AgentToolTrace,
@@ -81,11 +83,14 @@ class AgentPlanner:
         if news_ids:
             return {"intent": "news_detail", "news_id": news_ids[0], "start_at": start, "end_at": end, "scope": scope}
         query = self.clean_query(question)
+        matched_companies = [
+            name for name, aliases in self.entity_aliases.items()
+            if any(candidate.casefold() in question.casefold() for candidate in aliases)
+        ]
         required_terms = list(dict.fromkeys(
             alias
-            for aliases in self.entity_aliases.values()
-            if any(candidate.casefold() in question.casefold() for candidate in aliases)
-            for alias in aliases
+            for name in matched_companies
+            for alias in self.entity_aliases[name]
         ))
         if "经营" in query:
             subject = query.split("经营", 1)[0].strip(" 。？?。")
@@ -95,6 +100,7 @@ class AgentPlanner:
             "intent": "general",
             "query": query,
             "required_terms": required_terms,
+            "matched_companies": matched_companies,
             "needs_input": not query and not any(marker in question for marker in ["新闻", "财经", "最近", "今天"]),
             "start_at": start,
             "end_at": end,
@@ -103,11 +109,12 @@ class AgentPlanner:
 
 
 class FinSightAgent:
-    def __init__(self, repository, tools, now, companies=None):
+    def __init__(self, repository, tools, now, companies=None, query_rewriter=None):
         self.repository = repository
         self.tools = tools
         self.now = now
         self.companies = companies
+        self.conversations = ConversationResolver(query_rewriter)
         self.max_tool_calls = 4
         self.max_seconds = 30
 
@@ -119,6 +126,31 @@ class FinSightAgent:
             for company in self.companies.list(include_disabled=True):
                 aliases[company.display_name] = [company.display_name, company.stock_code]
         return aliases
+
+    def _conversation_context(self, plan, resolved_question, evidence, previous):
+        matched = plan.get("matched_companies", [])
+        company_name = matched[0] if len(matched) == 1 else None
+        if not matched and previous is not None:
+            company_name = previous.active_company_name
+        aliases = self.entity_aliases()
+        stock_code = None
+        if company_name:
+            stock_code = next(
+                (alias for alias in aliases.get(company_name, []) if re.fullmatch(r"\d{6}", alias)),
+                None,
+            )
+        return AgentConversationContext(
+            active_company_name=company_name,
+            active_stock_code=stock_code,
+            active_event_id=plan.get("event_id") or (
+                previous.active_event_id if previous is not None else None
+            ),
+            time_scope=plan.get("scope", "当前索引全部时间范围"),
+            start_at=plan.get("start_at"),
+            end_at=plan.get("end_at"),
+            focused_evidence_ids=[item.evidence_id for item in evidence],
+            last_resolved_question=resolved_question,
+        )
 
     @staticmethod
     def _claim(text, claim_type, evidence_ids, quote=None, rule_id=None):
@@ -159,36 +191,85 @@ class FinSightAgent:
     def _result_ids(result):
         if isinstance(result, dict):
             records = result.get("records", [])
-            ids = [f"news:{record.news_id}:article" for record in records]
+            ids = [f"{record.news_id}:article" for record in records]
             if result.get("detail"):
-                ids.insert(0, f"event:{result['detail'].event.event_id}:archive")
+                ids.insert(0, f"{result['detail'].event.event_id}:archive")
             if result.get("left") and result.get("right"):
                 ids.extend([
-                    f"news:{result['left'].news_id}:article",
-                    f"news:{result['right'].news_id}:article",
+                    f"{result['left'].news_id}:article",
+                    f"{result['right'].news_id}:article",
                 ])
             return list(dict.fromkeys(ids))
         if isinstance(result, list):
             ids = []
             for item in result:
                 if hasattr(item, "event"):
-                    ids.append(f"event:{item.event.event_id}:archive")
+                    ids.append(f"{item.event.event_id}:archive")
                 elif hasattr(item, "news_id"):
-                    ids.append(f"news:{item.news_id}:article")
+                    ids.append(f"{item.news_id}:article")
             return ids
         if hasattr(result, "event"):
-            return [f"event:{result.event.event_id}:archive"]
+            return [f"{result.event.event_id}:archive"]
         if hasattr(result, "news_id"):
-            return [f"news:{result.news_id}:article"]
+            return [f"{result.news_id}:article"]
         return []
 
     def run(self, request: AgentAskRequest) -> AgentResponse:
         started = time.perf_counter()
         created_at = self.now()
         session_id = uuid4().hex
-        self.repository.start(session_id, request.question, created_at)
-        planner = AgentPlanner(created_at, self.entity_aliases())
-        plan = planner.plan(request.question)
+        conversation_id = request.conversation_id or f"conv:{uuid4().hex}"
+        previous_context = self.repository.context(conversation_id)
+        history = self.repository.history(conversation_id, limit=8)
+        parent_session_id = history[-1].session_id if history else None
+        aliases = self.entity_aliases()
+        rewrite = self.conversations.resolve(
+            request.question, previous_context, history, aliases
+        )
+        self.repository.start(
+            session_id,
+            request.question,
+            created_at,
+            conversation_id=conversation_id,
+            parent_session_id=parent_session_id,
+            resolved_question=rewrite.query,
+            turn_sequence=self.repository.next_sequence(conversation_id),
+        )
+        response_fields = {
+            "conversation_id": conversation_id,
+            "parent_session_id": parent_session_id,
+            "resolved_question": rewrite.query,
+            "query_rewrite": rewrite,
+        }
+        if rewrite.status == "needs_clarification":
+            return self.repository.finish(AgentResponse(
+                session_id=session_id,
+                question=request.question,
+                status="needs_input",
+                direct_answer=rewrite.reason or "请明确本轮要研究的对象。",
+                claims=[],
+                evidence=[],
+                unknowns=["追问上下文不明确，未执行检索或生成事实性回答"],
+                tool_trace=[],
+                coverage=AgentCoverage(scope="未执行检索"),
+                limitations=["模型只用于查询改写；无法明确继承关系时必须由用户补充研究对象。"],
+                errors=[],
+                created_at=created_at,
+                conversation_context=previous_context,
+                **response_fields,
+            ))
+        planner = AgentPlanner(created_at, aliases)
+        plan = planner.plan(rewrite.query)
+        if (
+            rewrite.inherit_time and previous_context is not None
+            and previous_context.start_at and previous_context.end_at
+            and plan.get("start_at") is None
+        ):
+            plan.update({
+                "start_at": previous_context.start_at,
+                "end_at": previous_context.end_at,
+                "scope": f"{previous_context.time_scope}（继承上一轮）",
+            })
         traces = []
         evidence = []
         claims = []
@@ -271,6 +352,10 @@ class FinSightAgent:
                     limitations=limitations,
                     errors=[],
                     created_at=created_at,
+                    conversation_context=self._conversation_context(
+                        plan, rewrite.query, [], previous_context
+                    ),
+                    **response_fields,
                 ))
             intent = plan["intent"]
             if intent == "compare":
@@ -419,5 +504,9 @@ class FinSightAgent:
             limitations=limitations,
             errors=errors,
             created_at=created_at,
+            conversation_context=self._conversation_context(
+                plan, rewrite.query, evidence, previous_context
+            ),
+            **response_fields,
         )
         return self.repository.finish(response)

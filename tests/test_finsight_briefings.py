@@ -93,7 +93,7 @@ def test_briefing_contains_real_sections_evidence_and_idempotent_id(tmp_path):
         "events", "domain_overview", "policy_updates", "industry_news", "watch_items",
     ]
     evidence_ids = {item.evidence_id for item in briefing.evidence}
-    assert f"event:{event_id}:archive" in evidence_ids
+    assert f"{event_id}:archive" in evidence_ids
     for section in briefing.sections:
         for item in section.items:
             assert set(item.evidence_ids) <= evidence_ids

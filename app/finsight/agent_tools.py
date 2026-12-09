@@ -11,7 +11,7 @@ class AgentError(RuntimeError):
 
 def article_evidence(record) -> AgentEvidence:
     return AgentEvidence(
-        evidence_id=f"news:{record.news_id}:article",
+        evidence_id=f"{record.news_id}:article",
         kind="news_article",
         title=record.title,
         source=record.publisher,
@@ -25,7 +25,7 @@ def article_evidence(record) -> AgentEvidence:
 
 def event_evidence(detail) -> AgentEvidence:
     return AgentEvidence(
-        evidence_id=f"event:{detail.event.event_id}:archive",
+        evidence_id=f"{detail.event.event_id}:archive",
         kind="event_archive",
         title=detail.event.event_title,
         source="FinSightEvents",

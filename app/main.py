@@ -67,6 +67,7 @@ from app.finsight.companies import FinSightCompanyService
 from app.finsight.company_store import CompanyRepository
 from app.finsight.models import CollectionRun
 from app.finsight.agent import FinSightAgent
+from app.finsight.conversation import QwenBaseQueryRewriter
 from app.finsight.agent_store import AgentRepository, PostgresAgentRepository
 from app.finsight.agent_tools import AgentTools
 from app.finsight.event_store import EventRepository
@@ -654,6 +655,9 @@ finsight_agent = FinSightAgent(
     AgentTools(finsight_store, finsight_retrieval, finsight_events),
     utc_now,
     companies=finsight_companies,
+    query_rewriter=QwenBaseQueryRewriter(
+        fincuge_adapter, enabled=settings.fincuge_base_rewrite_enabled
+    ),
 )
 if settings.finsight_topic_store == "postgres":
     topic_repository = PostgresTopicRepository(finsight_store, TOPIC_DEFINITIONS, settings.finsight_pg_dsn)
