@@ -55,7 +55,7 @@ export default async function NewsPage({ searchParams }: {
           {result.items.map((news) => <NewsCard key={news.news_id} news={news} />)}
         </div>
       ) : (
-        <EmptyState title="没有找到匹配材料" detail="请更换关键词或来源。缺失不会由系统生成新闻补齐。" limitations={result.limitations} />
+        <EmptyState title="没有找到相关新闻" detail="请更换关键词、公司代码或来源。" />
       )}
     </>
   );

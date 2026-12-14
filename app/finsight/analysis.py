@@ -4,6 +4,20 @@ from app.adapters.errors import AdapterError
 from app.finsight.models import AnalysisResult, AnalysisRun, NewsItem
 from app.finsight.sources import get_source, known_feed_id
 from app.schemas import utc_now
+from app.services.deduplication import content_fingerprint
+
+
+def analysis_input(record: NewsItem, task: str, input_mode: str = "content"):
+    scope = "title" if task == "emotion" and input_mode == "title" else "content"
+    text = record.title if scope == "title" else record.content
+    if not text.strip():
+        raise ValueError(f"新闻{ '标题' if scope == 'title' else '正文' }为空")
+    return text, content_fingerprint(text), scope
+
+
+def analysis_matches(result: AnalysisResult, record: NewsItem) -> bool:
+    expected = content_fingerprint(record.title) if result.input_scope == "title" else record.content_hash
+    return expected is not None and result.input_hash == expected
 
 
 class AnalysisTaskFailure(RuntimeError):
@@ -22,7 +36,9 @@ class FinSightAnalysisService:
         self.store = store
         self.analyzer = analyzer
 
-    def _error_result(self, record: NewsItem, task: str, error: AdapterError) -> AnalysisResult:
+    def _error_result(
+        self, record: NewsItem, task: str, error: AdapterError, input_hash: str, input_scope: str,
+    ) -> AnalysisResult:
         return AnalysisResult(
             analysis_id=uuid4().hex,
             news_id=record.news_id,
@@ -34,22 +50,21 @@ class FinSightAnalysisService:
                 "code": error.code,
                 "message": error.message,
             },
-            input_hash=record.content_hash,
+            input_hash=input_hash,
+            input_scope=input_scope,
             retrieved_at=utc_now(),
         )
 
-    def _analyze_record(self, record: NewsItem) -> tuple[int, int]:
-        if not record.content or not record.content_hash:
-            raise ValueError("只有元数据的新闻不能执行正文分析")
-        completed = self.store.completed_tasks(record.news_id, record.content_hash)
+    def _analyze_record(self, record: NewsItem, tasks, input_mode="content") -> tuple[int, int]:
         success = 0
         skipped = 0
-        for task in self.TASKS:
-            if task in completed:
+        for task in tasks:
+            text, input_hash, input_scope = analysis_input(record, task, input_mode)
+            if task in self.store.completed_tasks(record.news_id, input_hash):
                 skipped += 1
                 continue
             try:
-                raw = self.analyzer.infer(task, record.content, event_type="无")
+                raw = self.analyzer.infer(task, text, event_type="无")
                 if not raw.get("request_id"):
                     raise AdapterError("FinCUGE", "invalid_response", "模型响应缺少 request_id")
                 if raw.get("decision") not in {"auto", "hint", "abstain"}:
@@ -72,14 +87,15 @@ class FinSightAnalysisService:
                     flags=raw.get("flags", []),
                     probs=raw.get("probs"),
                     wall_ms=raw.get("wall_ms", raw.get("latency_ms")),
-                    raw_response=raw,
-                    input_hash=record.content_hash,
+                    raw_response={**raw, "finsight_input_scope": input_scope},
+                    input_hash=input_hash,
+                    input_scope=input_scope,
                     retrieved_at=utc_now(),
                 )
                 self.store.save_analysis(result)
                 success += 1
             except AdapterError as exc:
-                self.store.save_analysis(self._error_result(record, task, exc))
+                self.store.save_analysis(self._error_result(record, task, exc, input_hash, input_scope))
                 raise AnalysisTaskFailure(
                     task, exc.code, exc.message, success=success, skipped=skipped
                 ) from exc
@@ -87,20 +103,32 @@ class FinSightAnalysisService:
                 error = AdapterError(
                     "FinCUGE", "invalid_response", f"模型响应字段校验失败：{type(exc).__name__}"
                 )
-                self.store.save_analysis(self._error_result(record, task, error))
+                self.store.save_analysis(self._error_result(record, task, error, input_hash, input_scope))
                 raise AnalysisTaskFailure(
                     task, error.code, error.message, success=success, skipped=skipped
                 ) from exc
         return success, skipped
 
-    def run(self, feed_id: str | None = None, limit: int = 10, news_id: str | None = None) -> AnalysisRun:
+    def run(
+        self, feed_id: str | None = None, limit: int = 10, news_id: str | None = None,
+        tasks=None, input_mode: str = "content", news_ids=None,
+    ) -> AnalysisRun:
         if feed_id and not known_feed_id(feed_id):
             raise KeyError(feed_id)
-        if news_id:
-            record = self.store.get(news_id)
-            if record is None:
-                raise KeyError(news_id)
-            records = [record]
+        tasks = tuple(tasks or self.TASKS)
+        if not tasks or set(tasks) - set(self.TASKS) or input_mode not in {"content", "title"}:
+            raise ValueError("模型任务或输入范围无效")
+        if news_id and news_ids is not None:
+            raise ValueError("news_id 与 news_ids 不能同时使用")
+        if news_id or news_ids is not None:
+            ids = [news_id] if news_id else list(news_ids)
+            records = []
+            for identifier in ids:
+                record = self.store.get(identifier)
+                if record is None:
+                    raise KeyError(identifier)
+                records.append(record)
+            records = records[:limit]
         else:
             records = self.store.list_pending(feed_id, limit)
         run = AnalysisRun(
@@ -110,7 +138,10 @@ class FinSightAnalysisService:
             status="running",
             requested_count=len(records),
             pending_news_count=len(records),
-            limitations=["FinCUGE 只描述输入文本，不生成财务事实、市场预测或人工准确率。"],
+            limitations=[
+                "FinCUGE 情绪输入为新闻标题。" if input_mode == "title"
+                else "FinCUGE 情绪、分类和主体输入为新闻正文。"
+            ],
         )
         self.store.start_analysis_run(run)
         if not records:
@@ -130,7 +161,7 @@ class FinSightAnalysisService:
         for record in records:
             processed += 1
             try:
-                success, existing = self._analyze_record(record)
+                success, existing = self._analyze_record(record, tasks, input_mode)
                 task_success += success
                 skipped += existing
             except AnalysisTaskFailure as exc:
@@ -142,7 +173,13 @@ class FinSightAnalysisService:
             except Exception as exc:
                 errors.append(f"{record.news_id}: {type(exc).__name__}: {exc}")
                 break
-            if len(self.store.completed_tasks(record.news_id, record.content_hash)) == 3:
+            current_tasks = {
+                task for task in tasks
+                if task in self.store.completed_tasks(
+                    record.news_id, analysis_input(record, task, input_mode)[1]
+                )
+            }
+            if len(current_tasks) == len(tasks):
                 completed_news += 1
             else:
                 partial_news += 1

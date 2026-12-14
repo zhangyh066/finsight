@@ -42,18 +42,12 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
           </div>
         </section>
         <aside className="card">
-          <h2>复核信息</h2>
+          <h2>事件信息</h2>
           <dl className="detail-grid">
-            <div className="detail-item"><dt>event_id</dt><dd className="code">{event.event_id}</dd></div>
-            <div className="detail-item"><dt>复核人</dt><dd>{event.reviewer}</dd></div>
-            <div className="detail-item"><dt>平台创建</dt><dd>{formatDate(event.created_at)}</dd></div>
-            <div className="detail-item"><dt>平台更新</dt><dd>{formatDate(event.updated_at)}</dd></div>
+            <div className="detail-item"><dt>报道数量</dt><dd>{members.length}</dd></div>
+            <div className="detail-item"><dt>档案创建</dt><dd>{formatDate(event.created_at)}</dd></div>
+            <div className="detail-item"><dt>最近更新</dt><dd>{formatDate(event.updated_at)}</dd></div>
           </dl>
-          <h3 className="mt-3">复核依据</h3>
-          <p className="content-box">{event.verification_notes}</p>
-          <ul className="plain-list">
-            {detail.limitations.map((item) => <li key={item}>{item}</li>)}
-          </ul>
         </aside>
       </div>
     </>

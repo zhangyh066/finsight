@@ -3,9 +3,9 @@ from urllib.parse import urlsplit
 
 
 PERSPECTIVES = {
-    "positive": "积极来源表述",
-    "pressure": "需要留意的来源表述",
-    "background": "中性背景",
+    "positive": "积极新闻",
+    "pressure": "消极新闻",
+    "background": "中性与待判断",
 }
 
 
@@ -55,11 +55,14 @@ def claim_section(key, board) -> str:
                 f'{escape(article.published_at or "发布时间未知")} · '
                 f'{document} {source_link(article)}</div>'
             )
+        title = article.title if article else (claim.value or claim.predicate)
+        detail = claim.value if article and claim.value != article.title else None
         cards.append(
-            f'<article class="claim"><strong>{escape(claim.value or claim.predicate)}</strong>{source}</article>'
+            f'<article class="claim"><strong>{escape(title)}</strong>'
+            f'{f"<p>{escape(detail)}</p>" if detail else ""}{source}</article>'
         )
     if not cards:
-        cards.append('<p class="muted">当前没有此类材料，系统没有为平衡观点补造内容。</p>')
+        cards.append('<p class="muted">暂无此类新闻。</p>')
     return f'<section><h2>{escape(PERSPECTIVES[key])}</h2>{"".join(cards)}</section>'
 
 
@@ -101,10 +104,6 @@ def build_artifact_html(run) -> str:
         f'<span class="muted">{escape(step.summary)}</span></li>'
         for step in run.steps
     )
-    limitations = "".join(
-        f"<li>{escape(item)}</li>"
-        for item in [*run.limitations, *board.limitations]
-    )
     company = board.company
     title = f"{company.display_name} · 证据研究简报"
     return f"""<!doctype html>
@@ -133,13 +132,11 @@ h1{{margin:10px 0;font-size:32px}}h2{{margin-top:30px;border-bottom:2px solid va
 <div class="metric"><strong>{len(board.unknowns)}</strong>项信息缺口</div>
 </section>
 {comparison_section(run)}
-<section><h2>阅读边界</h2><p>本文件整理来源表述与模型分析，不构成企业评级、事实独立证明、因果判断或投资建议。原始证据不可被本文覆盖。</p></section>
 {claim_section("positive", board)}
 {claim_section("pressure", board)}
 {claim_section("background", board)}
-<section><h2>目前不能判断什么</h2><ul>{unknowns}</ul></section>
+<section><h2>待补充材料</h2><ul>{unknowns}</ul></section>
 <section><h2>任务执行记录</h2><ol>{steps}</ol></section>
-<section><h2>解释边界</h2><ul>{limitations}</ul></section>
 <footer><p class="muted">研究任务 <code>{escape(run.run_id)}</code><br>研究快照 <code>{escape(board.board_id)}</code><br>输入清单 <code>{escape(board.input_manifest_hash)}</code></p>
 <p class="muted">此 HTML 无脚本、无外部样式或生成 API 调用。链接是否可访问取决于原始来源与网络环境。</p></footer>
 </main></body></html>"""
@@ -158,7 +155,6 @@ def build_policy_artifact_html(run) -> str:
         + "</ul></li>"
         for claim in result.unknowns
     )
-    limitations = "".join(f"<li>{escape(item)}</li>" for item in [*run.limitations, *result.limitations])
     steps = "".join(
         f'<li><strong>{escape(step.name)}</strong> · {escape(step.status)}<br>'
         f'<span class="muted">{escape(step.summary)}</span></li>'
@@ -168,10 +164,8 @@ def build_policy_artifact_html(run) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>政策追踪 · {escape(result.topic)}</title>
 <style>body{{max-width:960px;margin:auto;padding:28px 20px;background:#f5f7f3;color:#123b32;font:15px/1.75 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}}header{{padding:24px;background:#123b32;color:#f5f7f3}}h1{{margin:8px 0}}h2{{margin-top:28px;border-bottom:2px solid #d7dfd9;padding-bottom:8px}}.claim{{margin:14px 0;padding:16px;border:1px solid #d7dfd9;background:#fff}}.source,.muted{{color:#52675f}}a{{color:#245fa8}}li{{margin:8px 0}}code{{overflow-wrap:anywhere}}</style></head>
 <body><header><div>FinSight · 政策材料追踪</div><h1>{escape(result.topic)}</h1><p>命中 {len(result.evidence)} 份官方材料 · {len(result.unknowns)} 项信息缺口</p></header><main>
-<section><h2>阅读边界</h2><p>本文件只整理官方来源的字面命中，不生成政策影响、实施效果、市场预测或投资建议。</p></section>
 <section><h2>官方材料</h2>{evidence}</section>
-<section><h2>目前不能判断什么</h2><ul>{unknowns}</ul></section>
+<section><h2>待补充材料</h2><ul>{unknowns}</ul></section>
 <section><h2>任务执行记录</h2><ol>{steps}</ol></section>
-<section><h2>解释边界</h2><ul>{limitations}</ul></section>
 <footer><p class="muted">研究任务 <code>{escape(run.run_id)}</code><br>输入清单 <code>{escape(result.manifest_hash)}</code></p><p class="muted">无脚本、无外部样式或生成 API 调用。</p></footer>
 </main></body></html>"""

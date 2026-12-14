@@ -50,12 +50,12 @@ def analysis_evidence(company: CompanyWatchItem, item: CompanyNewsItem, result: 
         source="FinCUGE",
         source_locator=f"/api/{result.task}#request_id={result.request_id}",
         retrieved_at=result.retrieved_at,
-        title=f"{item.news.title} — FinCUGE {result.task}",
+        title=f"{item.news.title} — FinCUGE {'标题情绪' if result.input_scope == 'title' else result.task}",
         value=result.answer,
         confidence=result.confidence,
         limitations=[
             f"decision={result.decision}; reason={result.decision_reason}",
-            "模型输出只描述输入文本，不构成企业事实、股票预测或人工评审。",
+            f"模型输入：{'新闻标题' if result.input_scope == 'title' else '新闻正文'}",
             *result.flags,
         ],
     )

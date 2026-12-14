@@ -109,7 +109,7 @@ export function ResearchSnapshotCompare({ stockCode, currentBoardId }: {
   return (
     <details className="card custom-compare snapshot-compare">
       <summary>比较两个研究快照</summary>
-      <p className="small muted">只比较材料、来源陈述和未知事项的变化，不自动判断企业事实被证明或推翻。</p>
+      <p className="small muted">比较两个时间点的材料、标题和内容变化。</p>
       {boards.length < 2 && !loading && (
         <p className="small muted">同一企业至少需要两份快照。调整公开时间截止日期或材料范围后，再生成一份研究简报即可比较。</p>
       )}
@@ -170,10 +170,9 @@ export function ResearchSnapshotCompare({ stockCode, currentBoardId }: {
             <section className="snapshot-diff-section">
               <h3>未知事项变化</h3>
               {diff.new_unknowns.length > 0 && <p><strong>新增缺口：</strong>{diff.new_unknowns.map((item) => unknownLabel(item.predicate)).join("、")}</p>}
-              {diff.absent_unknowns.length > 0 && <p><strong>不再出现：</strong>{diff.absent_unknowns.map((item) => unknownLabel(item.predicate)).join("、")}。这不等于缺口已解决。</p>}
+              {diff.absent_unknowns.length > 0 && <p><strong>不再出现：</strong>{diff.absent_unknowns.map((item) => unknownLabel(item.predicate)).join("、")}。</p>}
             </section>
           )}
-          <ul className="plain-list">{diff.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
         </div>
       )}
     </details>

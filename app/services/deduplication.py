@@ -2,6 +2,7 @@ import hashlib
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from typing import TypeVar
 
 from app.schemas import EventCandidate, NewsArticle
 
@@ -25,6 +26,25 @@ def content_fingerprint(text: str) -> str:
 def normalize_title(title: str) -> str:
     normalized = unicodedata.normalize("NFKC", title).casefold()
     return "".join(character for character in normalized if character.isalnum())
+
+
+def title_identity(title: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", title).casefold().split())
+
+
+NewsRecord = TypeVar("NewsRecord")
+
+
+def deduplicate_news_by_title(records: list[NewsRecord]) -> list[NewsRecord]:
+    unique = []
+    seen = set()
+    for record in records:
+        key = title_identity(record.title)
+        if key and key in seen:
+            continue
+        seen.add(key)
+        unique.append(record)
+    return unique
 
 
 def title_similarity(left: str, right: str) -> float:

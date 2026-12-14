@@ -21,10 +21,9 @@ const navigation = [
   {
     label: "研究",
     links: [
-      { href: "/research", label: "证据研究" },
+      { href: "/research", label: "公司研究" },
       { href: "/events", label: "财经事件" },
       { href: "/agent", label: "AI 研究助手" },
-      { href: "/evaluation", label: "人工评估" },
     ],
   },
 ];
@@ -53,7 +52,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <BrandMark />
           <span className="brand-copy">
             <strong>FinSight</strong>
-            <small>证据研究台</small>
+            <small>AI 财经新闻研究</small>
           </span>
         </Link>
         <nav className="main-nav" aria-label="主导航">
@@ -72,8 +71,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="sidebar-note">
-          <strong>证据边界</strong>
-          <p>原文、模型分析与人工复核分开保存。缺少材料时明确显示，不生成补齐。</p>
+          <strong>从公司到新闻</strong>
+          <p>输入六位股票代码，自动汇总近期新闻、分析标题情绪并链接原文。</p>
         </div>
       </aside>
       <div className="app-main">
@@ -83,7 +82,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         <main className="workspace-content">{children}</main>
         <footer className="site-footer">
-          <span>事实先于观点，缺失必须明示。</span>
+          <span>近期新闻 · 标题情绪 · 来源直达</span>
           <a href="https://github.com/zhangyh066/finsight" target="_blank" rel="noreferrer">项目源代码</a>
         </footer>
       </div>

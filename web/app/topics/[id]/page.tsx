@@ -17,7 +17,7 @@ export default async function TopicDetailPage({ params }: { params: Promise<{ id
         <Link href="/topics" className="section-link">← 返回主题中心</Link>
         <div className="news-meta mt-2"><StatusBadge status={topic.event_count ? "confirmed" : "candidate"} /><span>{topic.topic_type}</span></div>
         <h1 className="mt-1">{topic.canonical_name}</h1>
-        <p>{topic.news_count} 条相关新闻 · {topic.event_count} 个已复核事件 · {topic.match_version}</p>
+        <p>{topic.news_count} 条相关新闻 · {topic.event_count} 个事件档案</p>
       </div>
       <div className="chip-list">
         {topic.aliases.map((alias) => <span className="chip" key={alias}>{alias}</span>)}
@@ -49,7 +49,7 @@ export default async function TopicDetailPage({ params }: { params: Promise<{ id
           </section>
           <section className="card mt-3">
             <h2>按日发布数量</h2>
-            <p className="small muted">按原始发布时间统计，不能解释为市场热度。</p>
+            <p className="small muted">每天发布并收录到新闻库的相关新闻数量。</p>
             <table className="full-width small">
               <thead><tr><th align="left">日期</th><th align="right">新闻数</th></tr></thead>
               <tbody>
@@ -59,7 +59,7 @@ export default async function TopicDetailPage({ params }: { params: Promise<{ id
           </section>
         </div>
         <aside className="card">
-          <h2>相关已复核事件</h2>
+          <h2>相关事件</h2>
           {related_events.length ? related_events.map((event) => (
             <Link href={`/events/${encodeURIComponent(event.event_id)}`} className="topic-card block mt-2" key={event.event_id}>
               <StatusBadge status={event.status} />
@@ -67,11 +67,7 @@ export default async function TopicDetailPage({ params }: { params: Promise<{ id
               <p>{event.event_type}</p>
               <p>{formatDate(event.last_seen_at)}</p>
             </Link>
-          )) : <p className="alert alert-info">当前没有已复核事件关联。主题相同不会自动形成事件。</p>}
-          <h3 className="mt-3">解释边界</h3>
-          <ul className="plain-list">
-            {detail.limitations.map((item) => <li key={item}>{item}</li>)}
-          </ul>
+          )) : <p className="alert alert-info">当前没有关联的事件档案。</p>}
         </aside>
       </div>
     </>

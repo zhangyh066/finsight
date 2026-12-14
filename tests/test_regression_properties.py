@@ -68,7 +68,7 @@ from app.schemas import (
     VerificationStatus,
 )
 from app.services.coverage import SourceCoverageService
-from app.services.deduplication import content_fingerprint
+from app.services.deduplication import content_fingerprint, deduplicate_news_by_title, title_identity
 from app.services.evidence_registry import EvidenceRegistry
 from app.services.relations import MaterialRelationService
 from app.services.uploads import MAX_UPLOAD_BYTES, SecureUploadService
@@ -818,3 +818,22 @@ def test_invalid_model_confidence_is_an_error_not_a_completed_analysis(confidenc
         assert store.current_analysis("emotion") == []
         assert store.completed_tasks(record.news_id, record.content_hash) == set()
         assert _count(store.database_path, "news_analysis") == 1
+
+
+@settings(max_examples=40)
+@given(st.lists(st.text(alphabet=st.characters(blacklist_categories=("Cs",)), min_size=1, max_size=80), max_size=30))
+def test_title_deduplication_is_stable_idempotent_and_keeps_first_source(titles):
+    records = [SimpleNamespace(title=title, index=index) for index, title in enumerate(titles)]
+    result = deduplicate_news_by_title(records)
+    keys = [title_identity(record.title) for record in result if title_identity(record.title)]
+    assert len(keys) == len(set(keys))
+    assert deduplicate_news_by_title(result) == result
+    for record in result:
+        key = title_identity(record.title)
+        if key:
+            assert next(candidate for candidate in records if title_identity(candidate.title) == key) is record
+
+
+def test_title_deduplication_does_not_merge_different_decimal_numbers():
+    records = [SimpleNamespace(title="债券利率1.90%"), SimpleNamespace(title="债券利率19%")]
+    assert deduplicate_news_by_title(records) == records

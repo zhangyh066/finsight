@@ -42,10 +42,12 @@ class ResearchRunService:
         entity_aliases=None,
         channel_collector=None,
         channels=(),
+        analysis_service=None,
     ):
         self.companies = companies
         self.board_service = board_service
         self.collector = collector
+        self.analysis_service = analysis_service
         self.disclosure_collector = disclosure_collector
         self.channel_collector = channel_collector
         self.channels = tuple(channels)
@@ -55,7 +57,10 @@ class ResearchRunService:
         self.repository = ResearchRunRepository(store)
         self.scheduler = scheduler or self._start_thread
         if recover_interrupted:
-            self.repository.interrupt_unfinished()
+            self.recover_interrupted()
+
+    def recover_interrupted(self):
+        self.repository.interrupt_unfinished()
 
     @staticmethod
     def _start_thread(target):
@@ -173,7 +178,27 @@ class ResearchRunService:
             raise StageDegraded(summary, warnings, errors)
         return summary, warnings
 
-    def _analyze(self, _request):
+    def _board_request(self, request: ResearchRunRequest) -> ResearchBoardRequest:
+        return ResearchBoardRequest(**request.model_dump(
+            exclude={"company_name", "collect_limit", "playbook", "policy_topic", "period_before", "period_after"}
+        ))
+
+    def _analyze(self, request):
+        if self.analysis_service is not None:
+            if request.playbook == "policy_tracking":
+                return "政策追踪使用已保存的官方材料。", []
+            ids = self.board_service.selected_news_ids(self._board_request(request))
+            result = self.analysis_service.run(
+                news_ids=ids, limit=request.limit, tasks=("emotion",), input_mode="title",
+            )
+            summary = (
+                f"标题情绪：{result.completed_news_count}/{len(ids)} 条已完成，"
+                f"新增 {result.task_success_count} 次推理，复用 {result.skipped_existing_count} 条结果。"
+            )
+            if result.errors:
+                raise RuntimeError("FinCUGE 标题情绪分析中断")
+            warnings = [f"{len(ids) - result.completed_news_count} 条标题尚未完成情绪分析。"] if result.completed_news_count < len(ids) else []
+            return summary, warnings
         result = self.step_runner(CORE_STEPS[0])
         stats = result["analysis_stats"]
         summary = (
@@ -210,9 +235,7 @@ class ResearchRunService:
             if result.status == "missing":
                 warnings.append("当前官方材料库没有命中该政策主题，未使用媒体或模型生成补位。")
             return summary, warnings, None, {"policy_result": result}
-        base_request = ResearchBoardRequest(**request.model_dump(
-            exclude={"company_name", "collect_limit", "playbook", "policy_topic", "period_before", "period_after"}
-        ))
+        base_request = self._board_request(request)
         if request.playbook == "period_comparison":
             before = self.board_service.generate(base_request.model_copy(update={
                 "published_after": None,
@@ -233,12 +256,12 @@ class ResearchRunService:
             }
         board = self.board_service.generate(base_request)
         summary = (
-            f"已整理 {board.coverage['direct_material_count']} 份入选材料，"
-            f"保留 {len(board.unknowns)} 项信息缺口。"
+            f"已整理 {board.coverage['direct_material_count']} 条近期新闻，"
+            f"覆盖 {len(board.coverage['publisher_counts'])} 个发布者。"
         )
         warnings = []
         if board.status == "missing":
-            warnings.append("当前没有足够的高相关材料形成研究结论，未生成替代内容。")
+            warnings.append("暂未找到与该公司相关的新闻，可尝试调整时间范围或企业名称。")
         return summary, warnings, board, {}
 
     def _execute(self, run_id: str, after_release=None):
@@ -265,7 +288,7 @@ class ResearchRunService:
                     status = "partial"
                     default_summary = {
                         "collection": "采集未完成，本次使用此前保存的真实材料。",
-                        "analysis": "FinCUGE 分析未完成，模型缺失项保持为空，不补造结果。",
+                        "analysis": "FinCUGE 标题情绪分析未完成，请检查模型服务后重试。",
                         "index": "索引更新失败，研究简报继续生成，追问可能使用带标记的旧快照。",
                     }[stage]
                     summary = getattr(exc, "summary", default_summary)

@@ -8,11 +8,12 @@ from hypothesis import strategies as st
 
 from app.finsight.company_store import CompanyRepository
 from app.finsight.comparison import compare_assertions, compare_items, extract_assertions
-from app.finsight.models import AnalysisResult, NumericAssertion, ResearchBoardRequest
+from app.finsight.models import AnalysisResult, NumericAssertion, ResearchBoardRequest, ResearchRunRequest
 from app.finsight.research_board import FinSightResearchBoardService
 from app.finsight.router import create_finsight_router
 from app.finsight.stock_news import parse_stock_news_item
 from app.finsight.store import SQLiteFinSightStore
+from app.services.deduplication import content_fingerprint
 
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
@@ -39,7 +40,8 @@ def analysis(news, answer="积极", decision="auto"):
         decision=decision,
         request_id="r" * 32,
         raw_response={},
-        input_hash=news.content_hash,
+        input_hash=content_fingerprint(news.title),
+        input_scope="title",
         retrieved_at=NOW,
     )
 
@@ -132,7 +134,7 @@ def test_board_uses_exact_claims_and_snapshot_does_not_change_with_new_news(tmp_
     assert article.text[claim.quote_start:claim.quote_end] == claim.value
     assert board.perspectives[claim.claim_id] == "positive"
     assert all(item.kind != "news_analysis" or item.source == "FinCUGE" for item in board.evidence)
-    assert board.unknowns
+    assert board.unknowns == []
     snapshot = service.get(board.board_id).model_dump_json()
     second = record(url="http://finance.eastmoney.com/a/2.html", content="宁德时代2026年市场份额下滑。")
     store.upsert(second)
@@ -398,3 +400,31 @@ def test_snapshot_diff_rejects_same_board_and_different_company(tmp_path):
         service.compare_snapshots(catl_board.board_id, catl_board.board_id)
     with pytest.raises(ValueError, match="同一企业"):
         service.compare_snapshots(catl_board.board_id, pingan_board.board_id)
+
+
+def test_board_deduplicates_identical_titles_before_applying_limit(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    companies = CompanyRepository(store)
+    company = companies.register("300750", "宁德时代")
+    first = record(url="http://finance.eastmoney.com/a/unique-1.html", title="宁德时代完成新合作备案")
+    second = record(url="http://finance.eastmoney.com/a/unique-2.html", title="宁德时代完成新合作备案", content="宁德时代完成新合作备案，另一来源提供不同摘要。")
+    third = record(url="http://finance.eastmoney.com/a/unique-3.html", title="宁德时代发布另一项进展")
+    for item in (first, second, third):
+        store.upsert(item)
+        companies.associate(company, item, NOW)
+    service = FinSightResearchBoardService(store, companies)
+    request = ResearchBoardRequest(stock_code="300750", question="近期新闻", limit=2)
+    assert len(service.selected_news_ids(request)) == 2
+    board = service.generate(request)
+    assert board.coverage["direct_material_count"] == 2
+    assert board.coverage["duplicate_title_count"] == 1
+    assert len({item.title for item in board.evidence if item.kind == "news_article"}) == 2
+
+
+def test_research_request_defaults_to_one_hundred_and_rejects_larger_batches():
+    board = ResearchBoardRequest(stock_code="300750", question="近期新闻")
+    run = ResearchRunRequest(stock_code="300750", question="近期新闻")
+    assert board.limit == 100
+    assert run.limit == 100
+    with pytest.raises(ValueError):
+        ResearchBoardRequest(stock_code="300750", question="近期新闻", limit=101)

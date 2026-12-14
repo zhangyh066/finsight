@@ -282,7 +282,7 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 {"feed_id": "chinanews_finance", "limit": 10}
 ```
 
-也可用 `news_id` 指定一条新闻；`feed_id` 可省略，`limit` 为 1–20。已完成当前正文哈希的任务自动跳过。情绪、分类、主体分别保存原始响应、request_id、adapter/prompt 版本、decision、flags 和输入哈希；模型失败会保存错误并停止批次，恢复后只补缺失任务。
+也可用 `news_id` 指定一条新闻；`feed_id` 可省略，`limit` 为 1–20。已完成当前正文哈希的任务自动跳过。情绪、分类、主体分别保存原始响应、request_id、adapter/prompt 版本、decision、flags 和输入哈希；`input_scope` 区分 `content` 与 `title`，统一研究只生成标题情绪，独立维护保留完整三任务。模型失败会保存错误并停止批次，恢复后只补缺失任务。
 
 ### `GET /api/finsight/analysis/runs?limit=20`
 
@@ -497,7 +497,7 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 {"stock_code": "300750", "limit": 100}
 ```
 
-通过 AKShare `stock_news_em` 获取东方财富聚合的真实个股新闻。保留上游 `文章来源`、发布时间、原始链接和必要摘要片段；`source_id=feed_id=eastmoney_stock_news`，`source_type=aggregated_news`。缺少标题、文章来源或链接的记录不会入库，不使用聚合平台冒充原始发布者。相同 URL 幂等更新，内容重复不推断首发或来源独立。
+通过 AKShare 同源查询获取东方财富聚合的真实个股新闻。当前包装函数固定返回 10 条，适配器使用其同源传输并按 `limit` 设置 `pageSize`、`sort=time`，默认研究任务获取最近 100 条候选。保留上游 `文章来源`、发布时间、原始链接和必要摘要片段；`source_id=feed_id=eastmoney_stock_news`，`source_type=aggregated_news`，`source_item_id` 保存查询代码。缺少标题、文章来源或链接的记录不会入库，不使用聚合平台冒充原始发布者。相同 URL 幂等更新，内容重复不推断首发或来源独立。
 
 该接口是实验性数据接入，不是东方财富官方开放授权 API，也不承诺全文、历史完整性或上游持续可用。`limit` 为 1–100。空结果不生成替代新闻；部分失败返回 `partial` 和逐项错误。
 
@@ -592,10 +592,11 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 {
   "stock_code": "300750",
   "company_name": "宁德时代",
-  "question": "这家公司近期有哪些积极因素、压力信号和未知问题？",
-  "limit": 20,
-  "comparison_limit": 10,
-  "include_low_relevance": false
+  "question": "这家公司近期有哪些重要新闻？",
+  "limit": 100,
+  "comparison_limit": 0,
+  "collect_limit": 100,
+  "include_low_relevance": true
 }
 ```
 
@@ -603,9 +604,9 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 
 三种返回结构分别为：公司事件 `board`；两期比较 `board + comparison_board + comparison`；政策追踪 `policy_result`（官方材料、覆盖统计、未知事项和 manifest_hash）。`planning_method` 区分 `explicit / rules / qwen3_base`，`planning_reason` 保存可解释的计划依据。政策材料只做官方来源字面命中，媒体转述单独计数，不生成政策影响或市场判断。
 
-任务按 `collection → analysis → index → research` 执行，只完成研究所需步骤，不隐式宣称主题、事件候选或 PostgreSQL 迁移已更新。采集阶段依次尝试 AKShare 个股新闻、巨潮公告和启用的东方财富、富途牛牛、同花顺财经频道，每个来源独立降级；频道按企业名称或代码直接命中建立关联，未命中只保留上游线索。新代码自动建立本地企业研究对象，不要求先到公司管理页注册。模型阶段处理当前全部待分析新闻并保持 FinCUGE 单实例串行；主题与事件候选仍使用显式维护入口。
+任务按 `collection → analysis → index → research` 执行，只完成研究所需步骤，不隐式宣称主题、事件候选或 PostgreSQL 迁移已更新。采集阶段依次尝试 AKShare 个股新闻、巨潮公告和启用的东方财富、富途牛牛、同花顺财经频道，每个来源独立降级；频道按企业名称或代码直接命中建立关联，未命中只保留上游线索。新代码自动建立本地企业研究对象，不要求先到公司管理页注册。研究选择先按时间排序，再按 `title_identity`（全半角、大小写与空白归一，保留数字和标点差异）去除相同标题，最多选取 `limit=100` 条；`duplicate_title_count` 单独统计。模型阶段只对入选新闻调用一次 `emotion`，输入严格为标题，按标题哈希复用结果，不扫描全库或重复执行分类、主体抽取。`AnalysisResult.input_scope=title` 用于区分旧的正文结果；完整三任务仍由显式分析维护入口执行。
 
-`current_stage / steps / limitations` 提供真实进度。采集、模型或索引失败时可降级使用已有真实材料并返回 `partial`，不生成模拟新闻、模型结果或最新索引；研究简报生成失败才返回 `error`。同一 API 进程与采集、维护共用防重入锁，并发任务返回 409。未完成任务在服务重启后标记 `interrupted`，已保存数据保留，可重新发起；不会将重启前的 running 永久保留。
+`current_stage / steps / limitations` 提供真实进度。采集、模型或索引失败时可降级使用已有真实材料并返回 `partial`，不生成模拟新闻、模型结果或最新索引；研究简报生成失败才返回 `error`。同一 API 进程与采集、维护共用防重入锁，并发任务返回 409。未完成任务在服务启动时标记 `interrupted`，已保存数据保留，可重新发起；不会将重启前的 running 永久保留。恢复只由 FastAPI 启动事件触发，导入 `app.main` 或构建普通测试路由不会修改正在执行的任务。
 
 ### `GET /api/finsight/research/runs/{run_id}`
 
@@ -644,15 +645,15 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 ```json
 {
   "stock_code": "300750",
-  "question": "这家公司近期有哪些积极因素、压力信号和未知问题？",
-  "limit": 20,
-  "comparison_limit": 10,
+  "question": "这家公司近期有哪些重要新闻？",
+  "limit": 100,
+  "comparison_limit": 0,
   "include_low_relevance": false,
   "published_before": "2026-12-08T15:59:59.999Z"
 }
 ```
 
-返回 Claim Ledger、积极/压力/背景分栏、原始证据、数值对照、覆盖统计和未知事项。只使用公司直接关联材料；`upstream_only` 不进入公司结论。默认只让标题直接包含企业名称或股票代码的材料进入研究，隔离仅正文提及和多股行情汇总；`include_low_relevance=true` 可显式纳入复查，但不会把它们改称高相关事件。
+返回新闻标题、摘要、标题情绪、原始来源和覆盖统计。相同标题在选择阶段去重，`comparisons` 字段仅为兼容保留，默认不再计算或展示数值口径栏目；`unknowns` 只在确实缺少相关公司材料时返回，不附加无关的通用缺口。只使用公司直接关联材料；`upstream_only` 不进入公司结论。此独立接口默认只让标题直接包含企业名称或股票代码的材料进入研究，统一研究任务默认 `include_low_relevance=true`，同时展示相关提及和行业动态。
 
 `question` 是记录在快照中的研究目标，不会伪装成开放式语义推理。`coverage` 分别返回 `direct_candidate_count / direct_material_count / excluded_mention_count / excluded_market_roundup_count / included_low_relevance_count`，避免用原始关联数量冒充实际研究材料数量。快照保存到 SQLite。
 

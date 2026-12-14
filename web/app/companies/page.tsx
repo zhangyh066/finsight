@@ -29,7 +29,7 @@ export default async function CompaniesPage({ searchParams }: {
     <>
       <div className="page-title">
         <h1>企业监控</h1>
-        <p>维护关注企业，串行采集个股新闻，并保留每篇材料与企业的命中依据。企业关联不等于事实核验或独立来源。</p>
+        <p>添加关注企业，集中查看近期新闻、标题情绪和原始链接。</p>
       </div>
       <CompanyWorkspace companies={companies} selectedCode={selected?.stock_code} />
       {selected && result && (
@@ -38,7 +38,7 @@ export default async function CompaniesPage({ searchParams }: {
             <div>
               <span className="eyebrow">{selected.company_id}</span>
               <h2>{selected.display_name} · 关联新闻</h2>
-              <p>共 {result.total} 条；停用监控不会删除历史材料。</p>
+              <p>共 {result.total} 条；停用监控后仍保留历史新闻。</p>
             </div>
           </div>
           {result.items.length ? (
@@ -53,7 +53,7 @@ export default async function CompaniesPage({ searchParams }: {
               ))}
             </div>
           ) : (
-            <EmptyState title="当前没有关联新闻" detail="可以先采集该企业；上游无结果时不会生成补位新闻。" limitations={result.limitations} />
+            <EmptyState title="当前没有关联新闻" detail="请先采集该公司的近期新闻。" />
           )}
         </section>
       )}

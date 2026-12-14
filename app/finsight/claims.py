@@ -63,16 +63,16 @@ class FinSightClaimBuilder:
         answer = emotion.answer if emotion and emotion.status == "completed" else None
         decision = emotion.decision if emotion else None
         if decision == "abstain":
-            return "background", "FinCUGE 对情绪任务拒答，保留为中性背景。"
+            return "background", "FinCUGE 未能确定标题情绪。"
         if answer == "消极":
-            return "pressure", "FinCUGE 将文本判为消极；只用于来源压力表述分栏。"
+            return "pressure", "FinCUGE 将标题判为消极。"
         if answer == "积极" and pressure_segment is None:
-            return "positive", "FinCUGE 将文本判为积极；只用于来源积极表述分栏。"
+            return "positive", "FinCUGE 将标题判为积极。"
         if pressure_segment is not None:
-            return "pressure", "原文命中压力或风险词；词语定位不代表风险已经成立。"
+            return "pressure", "正文包含压力或风险表述。"
         if answer == "积极":
-            return "positive", "FinCUGE 将文本判为积极；只用于来源积极表述分栏。"
-        return "background", "情绪为中性、缺失或需要保留背景，未强行归入积极或压力。"
+            return "positive", "FinCUGE 将标题判为积极。"
+        return "background", "标题情绪为中性或尚未分析。"
 
     def build(self, items: list[CompanyNewsItem]) -> ClaimLedger:
         claims = []
@@ -81,8 +81,6 @@ class FinSightClaimBuilder:
         decisions = {}
         for item in items:
             record = item.news
-            if not record.content:
-                continue
             article = article_evidence(self.company, item)
             self.registry.register(article)
             evidence.append(article)
@@ -109,7 +107,7 @@ class FinSightClaimBuilder:
                 evidence_ids=[article.evidence_id],
                 quote_start=start,
                 quote_end=start + len(excerpt),
-                limitations=[reason, "该分栏不证明企业实际经营改善、恶化或股票走势。"],
+                limitations=[reason],
             )
             claim = self.validator.validate(claim)
             claims.append(claim)

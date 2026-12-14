@@ -11,8 +11,8 @@ export default async function ResearchPage({ searchParams }: {
   return (
     <>
       <div className="page-title">
-        <h1>证据研究简报</h1>
-        <p>输入企业代码和你关心的问题，系统自动完成公开材料采集、模型分析与证据整理。结果可回放、比较和继续追问，不需要手动维护流水线。</p>
+        <h1>公司近期新闻</h1>
+        <p>输入六位股票代码，自动汇总近期最多 100 条新闻和公告，由 FinCUGE 分析标题情绪。点击新闻即可查看摘要和原文。</p>
       </div>
       <ResearchBoardWorkspace companies={companies} initialStockCode={code} initialBoardId={boardId} initialRunId={runId} />
     </>

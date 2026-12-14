@@ -176,6 +176,30 @@ def test_analysis_api_requires_analyzer_and_valid_ids(tmp_path):
     assert client.post("/api/finsight/analysis/run", json={"feed_id": "unknown"}).status_code == 404
 
 
+def test_title_emotion_works_without_body_and_is_versioned_by_title(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    record = make_news(content="").model_copy(update={"title": "企业完成合作备案"})
+    store.upsert(record)
+    analyzer = FakeAnalyzer()
+    analyzer.overrides["emotion"] = {"answer": "积极"}
+    service = FinSightAnalysisService(store, analyzer)
+    first = service.run(news_id=record.news_id, tasks=("emotion",), input_mode="title")
+    second = service.run(news_id=record.news_id, tasks=("emotion",), input_mode="title")
+    assert first.status == "available"
+    assert second.skipped_existing_count == 1
+    assert analyzer.calls == [("emotion", "企业完成合作备案", "无")]
+    current = store.current_analysis("emotion")
+    assert len(current) == 1
+    assert current[0].input_scope == "title"
+    changed = record.model_copy(update={"title": "企业合作备案被终止"})
+    store.upsert(changed)
+    third = service.run(news_id=record.news_id, tasks=("emotion",), input_mode="title")
+    assert third.task_success_count == 1
+    assert analyzer.calls[-1][1] == "企业合作备案被终止"
+    assert store.current_analysis("emotion")[0].answer == "积极"
+    assert store.analysis_for_news(record.news_id).history_count == 1
+
+
 def test_empty_pending_batch_does_not_call_model(tmp_path):
     store = SQLiteFinSightStore(tmp_path / "finsight.db")
     analyzer = FakeAnalyzer()
@@ -278,3 +302,24 @@ def test_invalid_model_payload_is_saved_as_error_not_success(tmp_path, override)
     assert response.items[0].status == "error"
     assert response.items[0].raw_response["code"] == "invalid_response"
     assert store.get(record.news_id).content == record.content
+
+
+def test_one_hundred_research_titles_only_call_emotion(tmp_path):
+    store = SQLiteFinSightStore(tmp_path / "finsight.db")
+    records = [make_news(url=f"https://www.stats.gov.cn/title/{index}", title=f"企业新闻标题{index}") for index in range(100)]
+    for record in records:
+        store.upsert(record)
+    analyzer = FakeAnalyzer()
+    run = FinSightAnalysisService(store, analyzer).run(
+        news_ids=[record.news_id for record in records],
+        limit=100,
+        tasks=("emotion",),
+        input_mode="title",
+    )
+    assert run.status == "available"
+    assert run.completed_news_count == 100
+    assert run.task_success_count == 100
+    assert len(analyzer.calls) == 100
+    assert all(task == "emotion" for task, _, _ in analyzer.calls)
+    assert {text for _, text, _ in analyzer.calls} == {record.title for record in records}
+    assert all(text != record.content for (_, text, _), record in zip(analyzer.calls, records))

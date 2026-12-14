@@ -143,7 +143,7 @@ function AgentAnswer({ response, onAsk }: {
       )}
 
       <details className="turn-details">
-        <summary>工具轨迹与解释边界</summary>
+        <summary>检索执行记录</summary>
         <section className="section">
           <h2>工具轨迹</h2>
           {response.tool_trace.map((trace, index) => (
@@ -153,10 +153,6 @@ function AgentAnswer({ response, onAsk }: {
               <span className="tool-meta">{trace.latency_ms} ms · {trace.result_ids.length} 个返回 ID {trace.error ? `· ${trace.error}` : ""}</span>
             </div>
           ))}
-        </section>
-        <section className="section">
-          <h2>解释边界</h2>
-          <ul className="plain-list">{response.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
         </section>
       </details>
     </section>
@@ -273,12 +269,12 @@ export function AgentWorkspace({ initialQuestion, initialConversationId, initial
         </div>
       </form>
       {historyLoading && <p className="loading">正在恢复这段对话的结构化上下文与历史轮次…</p>}
-      {loading && <p className="loading">正在解析追问并调用证据工具，不会把历史回答当作新事实。</p>}
+      {loading && <p className="loading">正在理解问题并检索相关新闻…</p>}
       {error && <div className="alert alert-error">{error}</div>}
       {!historyLoading && turns.length === 0 && (
         <div className="conversation-empty">
           <strong>从一次有来源的查询开始</strong>
-          <p>后续可以追问“那它的风险呢？”或“对比刚才前两篇”。上下文只继承研究对象、时间与证据 ID，不继承未经验证的答案。</p>
+          <p>后续可以追问“那它的风险呢？”或“对比刚才前两篇”，系统会继承当前公司和时间范围。</p>
         </div>
       )}
       <div className="conversation-list">

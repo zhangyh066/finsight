@@ -105,6 +105,7 @@ def create_finsight_router(
     topics=None, briefings=None, scheduler=None, evaluation=None, stock_news=None,
     companies=None, akshare_feeds=None, research_board=None, simulated_evaluation=None,
     research_runs=None, disclosures=None, playbook_planner=None,
+    recover_interrupted_on_startup=False,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/finsight", tags=["finsight"])
     ingestion = FinSightIngestionService(store, fetcher)
@@ -143,13 +144,15 @@ def create_finsight_router(
         company_repository,
         research_service,
         company_service.collect,
-        recover_interrupted=True,
         disclosure_collector=disclosure_service.collect,
         planner=planner,
         entity_aliases=entity_aliases,
         channel_collector=akshare_ingestion.collect,
         channels=tuple(definition.source.feed_id for definition in AKSHARE_FEEDS if definition.supported),
+        analysis_service=analysis,
     )
+    if recover_interrupted_on_startup:
+        router.add_event_handler("startup", research_run_service.recover_interrupted)
     research_project_service = ResearchProjectService(
         store,
         research_run_service,

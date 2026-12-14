@@ -40,9 +40,9 @@ export default async function BriefingsPage({ searchParams }: {
       </form>
       <section className="stats-grid">
         <div className="stat-card"><span className="stat-label">当日材料</span><strong className="stat-value">{coverage.news_count}</strong><span className="stat-note">按原始发布时间</span></div>
-        <div className="stat-card"><span className="stat-label">已复核事件</span><strong className="stat-value">{coverage.confirmed_event_count}</strong><span className="stat-note">不以候选替代</span></div>
-        <div className="stat-card"><span className="stat-label">待核查候选</span><strong className="stat-value">{coverage.needs_review_candidate_count}</strong><span className="stat-note">保留冲突原因</span></div>
-        <div className="stat-card"><span className="stat-label">feed 摘要</span><strong className="stat-value">{coverage.excerpt_count}</strong><span className="stat-note">不代表完整正文</span></div>
+        <div className="stat-card"><span className="stat-label">事件档案</span><strong className="stat-value">{coverage.confirmed_event_count}</strong><span className="stat-note">跨新闻时间线</span></div>
+        <div className="stat-card"><span className="stat-label">相似报道</span><strong className="stat-value">{coverage.needs_review_candidate_count}</strong><span className="stat-note">自动发现的内容关联</span></div>
+        <div className="stat-card"><span className="stat-label">新闻摘要</span><strong className="stat-value">{coverage.excerpt_count}</strong><span className="stat-note">来自上游来源</span></div>
       </section>
       <div className="alert alert-info">
         <span>简报 ID <span className="code">{briefing.briefing_id}</span></span> · 生成于 {formatDate(briefing.generated_at)}
@@ -82,9 +82,7 @@ export default async function BriefingsPage({ searchParams }: {
               </article>
             ))}
           </div>
-          {!briefing.evidence.length && <EmptyState title="本日没有证据" detail="没有可支持简报的真实材料，不生成虚构新闻。" />}
-          <h3 className="mt-3">解释边界</h3>
-          <ul className="plain-list">{briefing.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
+          {!briefing.evidence.length && <EmptyState title="本日暂无新闻" detail="可以更换日期，或先采集新的新闻。" />}
         </aside>
       </div>
     </>

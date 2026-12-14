@@ -253,20 +253,25 @@ class SQLiteFinSightStore(SQLiteConnection):
         return {row["task"] for row in rows}
 
     def current_analysis(self, task: str | None = None) -> list[AnalysisResult]:
-        clauses = ["a.input_hash=n.content_hash", "a.status='completed'"]
+        from app.finsight.analysis import analysis_matches
+
+        clauses = ["a.status='completed'"]
         parameters = []
         if task:
             clauses.append("a.task=?")
             parameters.append(task)
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT a.result_json FROM news_analysis a JOIN news n ON n.news_id=a.news_id WHERE " +
-                " AND ".join(clauses),
+                "SELECT a.result_json,n.record_json FROM news_analysis a "
+                "JOIN news n ON n.news_id=a.news_id WHERE " + " AND ".join(clauses),
                 parameters,
             ).fetchall()
         latest = {}
         for row in rows:
             result = AnalysisResult.model_validate_json(row["result_json"])
+            record = NewsItem.model_validate_json(row["record_json"])
+            if not analysis_matches(result, record):
+                continue
             key = (result.news_id, result.task)
             if key not in latest or result.retrieved_at > latest[key].retrieved_at:
                 latest[key] = result
@@ -304,7 +309,9 @@ class SQLiteFinSightStore(SQLiteConnection):
                 (news_id,),
             ).fetchall()
         history = [AnalysisResult.model_validate_json(row["result_json"]) for row in rows]
-        current = [result for result in history if result.input_hash == record.content_hash]
+        from app.finsight.analysis import analysis_matches
+
+        current = [result for result in history if analysis_matches(result, record)]
         latest = {}
         for result in current:
             latest[result.task] = result
@@ -351,15 +358,20 @@ class SQLiteFinSightStore(SQLiteConnection):
             news_total = connection.execute("SELECT COUNT(*) FROM news").fetchone()[0]
             feed_by_news = dict(connection.execute("SELECT news_id,feed_id FROM news").fetchall())
             rows = connection.execute(
-                "SELECT a.result_json FROM news_analysis a JOIN news n ON n.news_id=a.news_id "
-                "AND n.content_hash=a.input_hash WHERE a.status='completed'"
+                "SELECT a.result_json,n.record_json FROM news_analysis a "
+                "JOIN news n ON n.news_id=a.news_id WHERE a.status='completed'"
             ).fetchall()
             error_attempts = connection.execute(
                 "SELECT COUNT(*) FROM news_analysis WHERE status='error'"
             ).fetchone()[0]
+        from app.finsight.analysis import analysis_matches
+
         latest = {}
         for row in rows:
             result = AnalysisResult.model_validate_json(row["result_json"])
+            record = NewsItem.model_validate_json(row["record_json"])
+            if not analysis_matches(result, record):
+                continue
             key = (result.news_id, result.task)
             if key not in latest or result.retrieved_at > latest[key].retrieved_at:
                 latest[key] = result

@@ -696,5 +696,6 @@ app.include_router(create_finsight_router(
     scheduler=finsight_scheduler,
     evaluation=finsight_evaluation,
     companies=finsight_companies,
+    recover_interrupted_on_startup=True,
     akshare_feeds=finsight_akshare_feeds,
 ))

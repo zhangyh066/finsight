@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,7 +18,7 @@ PARSER_VERSION = "akshare-stock-news-v1"
 STOCK_NEWS_SOURCE = SourceConfig(
     source_id="eastmoney_stock_news",
     feed_id="eastmoney_stock_news",
-    name="东方财富个股新闻（AKShare 实验源）",
+    name="东方财富·个股新闻（AKShare）",
     publisher="东方财富聚合",
     source_type="aggregated_news",
     feed_url="https://so.eastmoney.com/news/s?keyword=300750",
@@ -107,7 +108,7 @@ def parse_stock_news_item(
         content_scope="excerpt" if content else "metadata_only",
         original_url=canonical_url,
         canonical_url=canonical_url,
-        source_item_id=None,
+        source_item_id=stock_code,
         published_at=published_at,
         published_at_precision=precision,
         collected_at=collected_at,
@@ -119,25 +120,70 @@ def parse_stock_news_item(
 
 
 class AkShareStockNewsClient:
-    def __init__(self, module=None):
-        self.module = module
+    def __init__(self, search_get=None):
+        self.search_get = search_get
+
+    def _rows(self, stock_code: str, limit: int) -> list[dict]:
+        if self.search_get is None:
+            try:
+                from akshare.utils import http
+            except ImportError as exc:
+                raise StockNewsFetchError("缺少 AKShare 依赖，请安装项目 requirements.txt") from exc
+            self.search_get = http.curl_get
+        parameters = {
+            "uid": "",
+            "keyword": stock_code,
+            "type": ["cmsArticleWebOld"],
+            "client": "web",
+            "clientType": "web",
+            "clientVersion": "curr",
+            "param": {"cmsArticleWebOld": {
+                "searchScope": "default",
+                "sort": "time",
+                "pageIndex": 1,
+                "pageSize": limit,
+                "preTag": "<em>",
+                "postTag": "</em>",
+            }},
+        }
+        try:
+            response = self.search_get(
+                "https://search-api-web.eastmoney.com/search/jsonp",
+                params={"cb": "finsight", "param": json.dumps(parameters, ensure_ascii=False)},
+                headers={
+                    "Referer": f"https://so.eastmoney.com/news/s?keyword={stock_code}",
+                    "User-Agent": "Mozilla/5.0",
+                },
+                timeout=30,
+            )
+            response.raise_for_status()
+            body = response.text.strip()
+            payload = json.loads(body[body.index("(") + 1:body.rindex(")")])
+            rows = payload["result"]["cmsArticleWebOld"]
+            if payload.get("code") != 0 or not isinstance(rows, list):
+                raise ValueError("upstream response is not available")
+        except Exception as exc:
+            raise StockNewsFetchError(f"AKShare 个股新闻获取失败：{type(exc).__name__}") from exc
+        normalized = []
+        for row in rows:
+            article_id = _text(row.get("code"))
+            normalized.append({
+                "关键词": stock_code,
+                "新闻标题": re.sub(r"</?em>", "", _text(row.get("title"))),
+                "新闻内容": re.sub(r"</?em>", "", _text(row.get("content"))),
+                "发布时间": _text(row.get("date")),
+                "文章来源": _text(row.get("mediaName")),
+                "新闻链接": f"https://finance.eastmoney.com/a/{article_id}.html" if article_id.isdigit() else "",
+            })
+        normalized.sort(key=lambda row: row["发布时间"], reverse=True)
+        return normalized
 
     def fetch(self, stock_code: str, limit: int = 100) -> StockNewsFetchResult:
         if not re.fullmatch(r"\d{6}", stock_code):
             raise StockNewsFetchError("股票代码必须为六位数字")
         if not 1 <= limit <= 100:
             raise StockNewsFetchError("单次采集数量必须在 1–100 之间")
-        if self.module is None:
-            try:
-                import akshare as ak
-            except ImportError as exc:
-                raise StockNewsFetchError("缺少 AKShare 依赖，请安装项目 requirements.txt") from exc
-            self.module = ak
-        try:
-            frame = self.module.stock_news_em(symbol=stock_code)
-            rows = frame.head(100).to_dict(orient="records")
-        except Exception as exc:
-            raise StockNewsFetchError(f"AKShare 个股新闻获取失败：{type(exc).__name__}") from exc
+        rows = self._rows(stock_code, limit)
         records = []
         errors = []
         collected_at = utc_now()
@@ -146,9 +192,7 @@ class AkShareStockNewsClient:
                 records.append(parse_stock_news_item(row, stock_code, collected_at))
             except (StockNewsParseError, ValueError) as exc:
                 errors.append(f"item[{index}]：{exc}")
-        selected = records[:limit]
-        skipped = max(0, len(records) - len(selected))
-        return StockNewsFetchResult(selected, errors, len(rows), skipped)
+        return StockNewsFetchResult(records, errors, len(rows))
 
 
 class AkShareStockNewsService:

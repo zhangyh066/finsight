@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.finsight.analysis import FinSightAnalysisService
 from app.finsight.company_store import CompanyRepository
 from app.finsight.models import CompanyCollectionBatch, ResearchRunRequest
 from app.finsight.research_board import FinSightResearchBoardService
@@ -61,7 +62,7 @@ def fake_steps(step):
     raise AssertionError("统一研究不应执行主题或事件维护")
 
 
-def build_service(tmp_path, scheduler=None, collector=None, step_runner=None, recover=False):
+def build_service(tmp_path, scheduler=None, collector=None, step_runner=None, recover=False, analyzer=None):
     store = SQLiteFinSightStore(tmp_path / "finsight.db")
     companies = CompanyRepository(store)
     board = FinSightResearchBoardService(store, companies)
@@ -80,6 +81,7 @@ def build_service(tmp_path, scheduler=None, collector=None, step_runner=None, re
         step_runner=step_runner or fake_steps,
         scheduler=scheduler or (lambda target: target()),
         recover_interrupted=recover,
+        analysis_service=FinSightAnalysisService(store, analyzer) if analyzer is not None else None,
     )
     return service, store, companies
 
@@ -129,7 +131,7 @@ def test_research_run_degrades_but_never_invents_missing_analysis(tmp_path):
     assert [step.status for step in result.steps[:3]] == ["partial", "partial", "partial"]
     assert "collection:RuntimeError" in result.errors
     assert "analysis:RuntimeError" in result.errors
-    assert any("不补造结果" in item for item in result.limitations)
+    assert any("检查模型服务" in item for item in result.limitations)
     assert all("unavailable" not in item for item in result.limitations)
 
 
@@ -187,3 +189,46 @@ def test_research_run_api_polls_result_and_rejects_concurrent_run(tmp_path):
     assert completed.status_code == 200
     assert completed.json()["status"] == "available"
     assert completed.json()["board"]["company"]["stock_code"] == "300750"
+
+
+class TitleAnalyzer:
+    def __init__(self):
+        self.calls = []
+
+    def infer(self, task, text, event_type="无"):
+        self.calls.append((task, text, event_type))
+        return {
+            "status": "completed", "task": task, "answer": "积极",
+            "decision": "auto", "decision_reason": "fixture", "schema_valid": True,
+            "request_id": f"title-{len(self.calls)}", "flags": [],
+        }
+
+
+def test_research_run_analyzes_only_selected_news_titles(tmp_path):
+    analyzer = TitleAnalyzer()
+    service, store, _ = build_service(tmp_path, analyzer=analyzer)
+    result = service.start(request())
+    assert result.status == "available"
+    assert analyzer.calls == [("emotion", "宁德时代完成新合作备案", "无")]
+    assert "标题情绪：1/1 条已完成" in result.steps[1].summary
+    current = store.current_analysis("emotion")
+    assert len(current) == 1
+    assert current[0].input_scope == "title"
+    assert any(item.kind == "news_analysis" for item in result.board.evidence)
+
+
+def test_router_recovers_unfinished_runs_only_when_application_starts(tmp_path):
+    service, _, _ = build_service(tmp_path, scheduler=lambda _target: None)
+    queued = service.start(request())
+    app = FastAPI()
+    app.include_router(create_finsight_router(
+        store=service.repository.store,
+        fetcher=object(),
+        research_runs=service,
+        recover_interrupted_on_startup=True,
+    ))
+    assert service.get(queued.run_id).status == "queued"
+    with TestClient(app):
+        recovered = service.get(queued.run_id)
+        assert recovered.status == "interrupted"
+        assert "service_restarted" in recovered.errors

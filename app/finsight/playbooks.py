@@ -95,7 +95,7 @@ class ResearchPlaybookPlanner:
             if request.stock_code and not POLICY_MARKERS.search(request.question):
                 return self._validate(request.model_copy(update={
                     "playbook": "company_event_review"
-                }), "rules", "按企业代码执行公司事件复核")
+                }), "rules", "按企业代码整理近期新闻")
             if POLICY_MARKERS.search(request.question):
                 topic = request.policy_topic or clean_topic(request.question)
                 if topic:

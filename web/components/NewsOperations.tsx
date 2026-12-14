@@ -49,7 +49,7 @@ export function NewsOperations({ analysis, retrieval }: {
           const failed = report.steps.find((step) => step.status === "error");
           throw new Error(failed?.error || "处理未完成，后续步骤已停止");
         }
-        setMessage(`完整处理已完成：${report.steps.map((step) => step.name).join(" → ")}。事件候选仍需人工复核。`);
+        setMessage(`处理已完成：${report.steps.map((step) => step.name).join(" → ")}。`);
       } else {
         const status = payload as RetrievalStatus;
         if (!status.current) throw new Error("索引仍不是当前版本，请检查构建结果");
@@ -97,7 +97,7 @@ export function NewsOperations({ analysis, retrieval }: {
               {busy === "collect" ? "正在采集…" : "采集个股新闻"}
             </button>
           </div>
-          <p className="small muted">默认宁德时代 300750。保留真实文章来源与链接，只保存上游摘要片段，不代表全文授权。</p>
+          <p className="small muted">输入任意六位 A 股代码，获取近期新闻标题、摘要、发布者与原文链接。</p>
           <Link href="/companies" className="section-link">管理关注列表与多公司串行采集 →</Link>
         </div>
         <div className="operations-actions">

@@ -177,7 +177,7 @@ def test_low_score_semantic_neighbors_do_not_support_company_conclusion(tmp_path
     assert response.status == "missing"
     assert response.claims == []
     assert response.evidence == []
-    assert "经营" in response.direct_answer or "不能据此" in response.direct_answer
+    assert "没有找到相关新闻" in response.direct_answer
     assert response.unknowns
 
 
@@ -204,7 +204,7 @@ def test_compare_news_returns_deterministic_differences(tmp_path):
     assert response.status == "available"
     assert len(response.evidence) == 2
     assert response.claims[0].rule_id == "comparison"
-    assert "不判断哪篇更真实" in response.direct_answer
+    assert "可展开两篇报道查看具体内容" in response.direct_answer
     assert [trace.tool for trace in response.tool_trace] == ["compare_news"]
 
 
@@ -260,8 +260,8 @@ def test_tool_failure_returns_error_without_claims(tmp_path):
     assert response.claims == []
     assert response.errors
     assert response.tool_trace[0].status == "error"
-    assert "新闻索引已过期" in response.direct_answer
-    assert "新闻中心重建索引" in response.direct_answer
+    assert "新闻索引需要更新" in response.direct_answer
+    assert "仅重建新闻索引" in response.direct_answer
     assert "工具执行或证据校验失败" not in response.direct_answer
     assert agent.repository.get(response.session_id).status == "error"
 
@@ -390,7 +390,7 @@ def test_stale_snapshot_agent_uses_embedded_record_not_current_content(tmp_path)
     assert response.coverage.index_manifest_hash == "b" * 64
     assert response.evidence[0].text == f"{original.title}\n{original.content}"
     assert "当前正文不应混入历史快照" not in response.evidence[0].text
-    assert "历史索引快照" in response.direct_answer
+    assert "已保存新闻快照" in response.direct_answer
 
 
 def test_legacy_stale_snapshot_never_falls_back_to_current_record(tmp_path):
@@ -432,3 +432,18 @@ def test_legacy_stale_snapshot_never_falls_back_to_current_record(tmp_path):
     assert response.claims == []
     assert response.evidence == []
     assert "快照内嵌证据" in response.direct_answer
+
+
+def test_agent_replenishes_slots_taken_by_duplicate_titles(tmp_path):
+    agent, records, _ = build_agent(tmp_path)
+    duplicate = make_news("ai-duplicate", records[2].title, "同一标题的另一来源摘要。")
+    distinct = make_news("ai-distinct", "人工智能产业另一项真实进展", "另一项人工智能产业进展。")
+    agent.tools.news.upsert(duplicate)
+    agent.tools.news.upsert(distinct)
+    response = agent.run(AgentAskRequest(question="人工智能有哪些新闻？", top_k=2))
+    assert response.status == "partial"
+    assert response.errors == []
+    assert response.tool_trace[0].arguments["top_k"] == 6
+    assert len(response.evidence) == 2
+    assert len({item.title for item in response.evidence}) == 2
+    assert any(item.title == distinct.title for item in response.evidence)

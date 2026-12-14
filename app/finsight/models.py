@@ -159,6 +159,7 @@ class AnalysisResult(BaseModel):
     wall_ms: int | None = None
     raw_response: dict[str, Any]
     input_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    input_scope: Literal["content", "title"] = "content"
     event_type: str = "无"
     retrieved_at: datetime
 
@@ -765,8 +766,8 @@ class ResearchBoardRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     published_after: datetime | None = None
     published_before: datetime | None = None
-    limit: int = Field(default=20, ge=1, le=50)
-    comparison_limit: int = Field(default=10, ge=0, le=30)
+    limit: int = Field(default=100, ge=1, le=100)
+    comparison_limit: int = Field(default=0, ge=0, le=30)
     include_low_relevance: bool = False
 
     @model_validator(mode="after")
@@ -857,6 +858,7 @@ class ResearchRunRequest(ResearchBoardRequest):
     stock_code: str = Field(default="", pattern=r"^(?:\d{6})?$")
     company_name: str | None = Field(default=None, max_length=100)
     collect_limit: int = Field(default=100, ge=1, le=100)
+    include_low_relevance: bool = True
     playbook: Literal["auto", "company_event_review", "period_comparison", "policy_tracking"] = "auto"
     policy_topic: str | None = Field(default=None, max_length=100)
     period_before: datetime | None = None

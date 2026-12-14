@@ -34,26 +34,26 @@ def row(**changes):
     return values
 
 
-class FakeFrame:
-    def __init__(self, rows):
-        self.rows = rows
+class FakeResponse:
+    def __init__(self, payload):
+        import json
+        self.text = "finsight(" + json.dumps(payload) + ")"
 
-    def head(self, limit):
-        return FakeFrame(self.rows[:limit])
-
-    def to_dict(self, orient):
-        assert orient == "records"
-        return self.rows
+    def raise_for_status(self):
+        return None
 
 
-class FakeAkShare:
+class FakeSearch:
     def __init__(self, rows):
         self.rows = rows
         self.calls = []
 
-    def stock_news_em(self, symbol):
-        self.calls.append(symbol)
-        return FakeFrame(self.rows)
+    def __call__(self, url, params, headers, timeout):
+        import json
+        query = json.loads(params["param"])
+        self.calls.append(query)
+        page_size = query["param"]["cmsArticleWebOld"]["pageSize"]
+        return FakeResponse({"code": 0, "result": {"cmsArticleWebOld": self.rows[:page_size]}})
 
 
 class FakeClient:
@@ -72,7 +72,7 @@ def test_stock_news_preserves_real_publisher_time_url_and_excerpt_boundary():
     assert record.publisher == "证券时报"
     assert record.source_id == "eastmoney_stock_news"
     assert record.source_type == "aggregated_news"
-    assert record.source_item_id is None
+    assert record.source_item_id == "300750"
     assert record.published_at == datetime(2026, 12, 2, 12, 50, 54, tzinfo=timezone.utc)
     assert record.published_at_precision == "datetime"
     assert record.content_scope == "excerpt"
@@ -115,16 +115,26 @@ def test_legitimate_nan_title_is_not_confused_with_numeric_missing_value():
         parse_stock_news_item(row(文章来源=float("nan")), "300750", NOW)
 
 
-def test_akshare_client_uses_real_contract_and_limit():
-    module = FakeAkShare([row(), row(新闻链接="http://finance.eastmoney.com/a/2.html")])
-    result = AkShareStockNewsClient(module).fetch("300750", limit=1)
-    assert module.calls == ["300750"]
+def test_akshare_client_requests_latest_fifty_and_normalizes_real_rows():
+    upstream = [{
+        "code": str(202612143954732339 - index),
+        "title": f"<em>招商银行</em>新闻{index}",
+        "content": "招商银行公告摘要",
+        "date": f"2026-12-{14 - index:02d} 09:30:00",
+        "mediaName": "证券时报",
+    } for index in range(2)]
+    search = FakeSearch(upstream)
+    result = AkShareStockNewsClient(search_get=search).fetch("600036", limit=50)
+    query = search.calls[0]["param"]["cmsArticleWebOld"]
+    assert query["pageSize"] == 50
+    assert query["sort"] == "time"
     assert result.fetched_count == 2
-    assert len(result.records) == 1
-    assert result.not_collected_count == 1
+    assert len(result.records) == 2
+    assert result.records[0].title == "招商银行新闻0"
+    assert result.records[0].source_item_id == "600036"
     assert result.errors == []
     with pytest.raises(StockNewsFetchError, match="六位"):
-        AkShareStockNewsClient(module).fetch("CATL")
+        AkShareStockNewsClient(search_get=search).fetch("CATL")
 
 
 def test_collection_is_idempotent_and_does_not_generate_news_for_empty_upstream(tmp_path):
@@ -197,5 +207,5 @@ def test_parser_never_exceeds_excerpt_or_loses_source_identity(title, extra):
     record = parse_stock_news_item(row(新闻标题=title, 新闻内容=extra), "300750", NOW)
     assert len(record.content) <= 4000
     assert record.publisher == "证券时报"
-    assert record.source_item_id is None
+    assert record.source_item_id == "300750"
     assert record.news_id.startswith("news:")

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildResearchMarkdown,
   endOfShanghaiDate,
+  readableExcerpt,
   shanghaiDateInput,
   unknownLabel,
 } from "../lib/researchBrief.ts";
@@ -83,11 +84,10 @@ test("research Markdown exports real claims, citations and gaps without balancin
   const markdown = buildResearchMarkdown(board);
   assert.match(markdown, /宁德时代完成合作备案/);
   assert.match(markdown, /https:\/\/example.com\/article/);
-  assert.match(markdown, /news:1:article/);
   assert.match(markdown, /来源独立性未核查/);
-  assert.match(markdown, /当前没有此类材料，未为平衡观点补造内容/);
-  assert.match(markdown, /1 份低相关材料被隔离/);
-  assert.doesNotMatch(markdown, /经营评级：/);
+  assert.match(markdown, /暂无此类新闻/);
+  assert.match(markdown, /情绪输入：FinCUGE 分析新闻标题/);
+  assert.doesNotMatch(markdown, /数值与口径|解释边界|补造|企业经营评级/);
 });
 
 test("unknown labels keep unrecognized future predicates visible", () => {
@@ -107,4 +107,10 @@ test("research cutoff includes the entire Shanghai date and round-trips snapshot
   });
   assert.match(markdown, /公开时间截止/);
   assert.match(markdown, /按来源发布时间/);
+});
+
+
+test("research cards hide unreadable numeric table fragments and keep news summaries", () => {
+  assert.equal(readableExcerpt("0.09 -9584.73 002142 601939 600036"), "");
+  assert.equal(readableExcerpt("招商银行发布半年度利润分配方案，拟向股东派发现金红利。"), "招商银行发布半年度利润分配方案，拟向股东派发现金红利。");
 });

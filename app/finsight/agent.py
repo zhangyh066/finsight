@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from app.finsight.agent_tools import AgentError, article_evidence, event_evidence
 from app.finsight.conversation import ConversationResolver
+from app.services.deduplication import deduplicate_news_by_title
 from app.finsight.models import (
     AgentAskRequest,
     AgentClaim,
@@ -279,10 +280,7 @@ class FinSightAgent:
         evidence = []
         claims = []
         unknowns = []
-        limitations = [
-            "回答只覆盖当前已采集新闻和已复核事件，不代表全网、实时热点或完整经营情况。",
-            "新闻情绪和语义相似不构成股票预测、投资价值或因果判断。",
-        ]
+        limitations = []
         errors = []
         status = "missing"
         direct_answer = "未找到可支持回答的直接材料。"
@@ -332,7 +330,7 @@ class FinSightAgent:
             archive = event_evidence(detail)
             evidence.append(archive)
             claims.append(self._claim(
-                f"事件档案《{detail.event.event_title}》包含 {len(detail.members)} 篇材料，复核人为 {detail.event.reviewer}。",
+                f"事件档案《{detail.event.event_title}》包含 {len(detail.members)} 篇材料。",
                 "fact",
                 [archive.evidence_id],
                 rule_id="event_member_count",
@@ -385,7 +383,7 @@ class FinSightAgent:
                     [left_evidence.evidence_id, right_evidence.evidence_id],
                     rule_id="comparison",
                 ))
-                direct_answer = comparison_text + " 仅比较文本差异，不判断哪篇更真实。"
+                direct_answer = comparison_text + " 可展开两篇报道查看具体内容。"
                 status = "available"
             elif intent == "news_detail":
                 record = call("get_news_detail", {"news_id": plan["news_id"]},
@@ -410,12 +408,12 @@ class FinSightAgent:
                     "query": query,
                     "start_at": plan["start_at"].isoformat() if plan["start_at"] else None,
                     "end_at": plan["end_at"].isoformat() if plan["end_at"] else None,
-                    "top_k": request.top_k,
+                    "top_k": min(request.top_k * 3, 10),
                 }, lambda: self.tools.search_news(
                     query=query,
                     start_at=plan["start_at"],
                     end_at=plan["end_at"],
-                    top_k=request.top_k,
+                    top_k=min(request.top_k * 3, 10),
                 ))
                 coverage.lexical_hit_count = result["lexical_hit_count"]
                 coverage.max_semantic_score = result["max_semantic_score"]
@@ -437,13 +435,14 @@ class FinSightAgent:
                             for alias in required_terms
                         )
                     ]
+                records = deduplicate_news_by_title(records)[:request.top_k]
                 supported_news = bool(records) and (
                     result["browse"]
                     or (result["lexical_hit_count"] or 0) > 0
                     or (result["max_semantic_score"] or 0) >= 0.65
                 )
                 evidence_scope = (
-                    "历史索引快照" if result["snapshot_current"] is False else "当前采集范围"
+                    "已保存新闻快照" if result["snapshot_current"] is False else "当前新闻库"
                 )
                 if required_terms and not records:
                     unknowns.append("指定主体在标题或 feed 摘要中没有直接命中，已排除其它语义近邻")
@@ -460,8 +459,8 @@ class FinSightAgent:
                         )
                         add_event(detail_result["detail"], detail_result["records"])
                         direct_answer = (
-                            f"找到 {len(event_matches)} 个已复核事件档案；首要事件为《{event_matches[0].event.event_title}》。"
-                            "事件关联不等于事实已独立验证。"
+                            f"找到 {len(event_matches)} 个事件档案；首要事件为《{event_matches[0].event.event_title}》。"
+                            "相关新闻和时间线如下。"
                         )
                         status = "available"
                     else:
@@ -476,15 +475,18 @@ class FinSightAgent:
                         ))
                     if not event_matches:
                         direct_answer = (
-                            f"在{plan['scope']}的{evidence_scope}内，找到 {len(records)} 条相关报道线索；"
-                            "仅按原文列出，不将语义相关性或新闻数量解释为市场趋势。"
+                            f"在{plan['scope']}的{evidence_scope}内找到 {len(records)} 条相关新闻：\n"
+                            + "\n".join(
+                                f"{index}.《{record.title}》 · {record.publisher}"
+                                for index, record in enumerate(records, 1)
+                            )
                         )
                         status = "partial" if unknowns or not result["browse"] else "available"
                 elif not event_matches:
                     unknowns.append("缺少可直接支持该问题的原始新闻或公告")
                     direct_answer = (
-                        f"在{plan['scope']}的{evidence_scope}内，未找到足以支持该问题的直接材料，"
-                        "不能据此作出经营、政策或市场判断。"
+                        f"在{plan['scope']}的{evidence_scope}内没有找到相关新闻。"
+                        "可以调整时间范围，或先在研究页采集该公司的近期新闻。"
                     )
                     status = "missing"
                 if not supported_news and event_matches:
@@ -503,7 +505,7 @@ class FinSightAgent:
             status = "error"
             detail = str(exc)
             if "index_stale" in detail:
-                direct_answer = "新闻索引已过期，未使用旧证据回答。请前往新闻中心重建索引后重试。"
+                direct_answer = "新闻索引需要更新。请打开“财经新闻”，点击“仅重建新闻索引”，完成后重试。"
                 unknowns.append("采集清单已经变化，需要先重建 BGE 新闻索引")
             elif "index_missing" in detail:
                 direct_answer = "新闻索引尚未建立。请前往新闻中心构建索引后重试。"
@@ -512,7 +514,7 @@ class FinSightAgent:
                 direct_answer = "历史索引缺少快照内嵌证据，未使用当前正文替代。请重建一次索引后重试。"
                 unknowns.append("旧格式快照需要升级为包含原始证据的版本")
             else:
-                direct_answer = "工具执行或证据校验失败，未生成无依据回答。"
+                direct_answer = "本次检索暂未完成。请检查模型与索引状态后重试，详细信息见执行记录。"
                 unknowns.append("本次回答失败，请检查工具日志和缺失材料")
             claims = []
             errors.append(f"{exc.code}: {exc}")

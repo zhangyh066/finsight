@@ -17,6 +17,7 @@ from app.finsight.models import (
 from app.finsight.relevance import assess_company_relevance
 from app.finsight.research_board_store import ResearchBoardRepository
 from app.schemas import utc_now
+from app.services.deduplication import deduplicate_news_by_title
 from app.services.evidence_registry import EvidenceRegistry
 
 
@@ -36,7 +37,7 @@ class FinSightResearchBoardService:
     def _published_key(item):
         return item.news.published_at or datetime.min.replace(tzinfo=timezone.utc)
 
-    def generate(self, request: ResearchBoardRequest) -> ResearchBoardResponse:
+    def _select(self, request: ResearchBoardRequest):
         company = self.companies.get(request.stock_code)
         if company is None:
             raise KeyError(request.stock_code)
@@ -48,9 +49,7 @@ class FinSightResearchBoardService:
             direct = [item for item in direct if item.news.published_at and item.news.published_at >= request.published_after]
         if request.published_before:
             direct = [item for item in direct if item.news.published_at and item.news.published_at <= request.published_before]
-        direct = [item for item in direct if item.news.content]
         direct.sort(key=self._published_key, reverse=True)
-        candidate_count = len(direct)
         relevance = {
             item.news_id: assess_company_relevance(company, item.news, item.match_type)
             for item in direct
@@ -59,17 +58,29 @@ class FinSightResearchBoardService:
             item for item in direct
             if request.include_low_relevance or relevance[item.news_id].level == "headline"
         ]
-        excluded_count = candidate_count - len(relevant)
+        by_id = {item.news_id: item for item in relevant}
+        unique = deduplicate_news_by_title([item.news for item in relevant])
+        relevant = [by_id[record.news_id] for record in unique]
+        duplicate_title_count = len(by_id) - len(relevant)
+        return company, direct, relevant, relevance, upstream_only_count, direct_before_time_filter_count, duplicate_title_count
+
+    def selected_news_ids(self, request: ResearchBoardRequest) -> list[str]:
+        return [item.news_id for item in self._select(request)[2][:request.limit]]
+
+    def generate(self, request: ResearchBoardRequest) -> ResearchBoardResponse:
+        company, direct, relevant, relevance, upstream_only_count, direct_before_time_filter_count, duplicate_title_count = self._select(request)
+        candidate_count = len(direct)
         exclusion_counts = {
             level: 0 if request.include_low_relevance else sum(
                 assessment.level == level for assessment in relevance.values()
             )
             for level in ("mention", "market_roundup")
         }
+        excluded_count = sum(exclusion_counts.values())
         items = relevant[:request.limit]
         registry = EvidenceRegistry()
         ledger = FinSightClaimBuilder(company, registry, self._analyses()).build(items)
-        comparisons = compare_items(items, items, company, limit=request.comparison_limit)
+        comparisons = compare_items(items, items, company, limit=request.comparison_limit) if request.comparison_limit else []
         unknowns = []
 
         def unknown(predicate, reason, missing):
@@ -93,35 +104,6 @@ class FinSightResearchBoardService:
                 "直接材料均未通过默认研究相关性筛选；可以显式纳入低相关材料后重新核查。",
                 ["标题直接涉及该企业、且具有具体公司事件或经营信息的材料"],
             )
-        if any(item.news.content_scope != "full_text" for item in items):
-            unknown(
-                "content_scope",
-                "研究板包含摘要或必要片段，不能解释为完整正文覆盖。",
-                ["权限允许的完整公告或完整报道"],
-            )
-        unknown(
-            "source_independence",
-            "当前材料未逐一确认首发来源与转载关系，不将多个发布页面视为独立事实验证。",
-            ["来源组、首发机构和转载关系核查记录"],
-        )
-        unknown(
-            "recent_financial_metrics",
-            "本研究板未调用 EFDW 实时财务分支，新闻不能替代最新完整财务数据。",
-            ["EFDW 可比期间财务指标及完整定期报告"],
-        )
-        source_types = {item.news.source_type for item in items}
-        if not source_types.intersection({"regulator", "judicial"}):
-            unknown(
-                "regulatory_and_judicial_coverage",
-                "当前没有监管或司法材料，不能据此判断不存在相关风险。",
-                ["监管、处罚、诉讼和司法公开材料"],
-            )
-        if "industry_source" not in source_types:
-            unknown(
-                "industry_context",
-                "当前没有独立行业来源材料，行业与竞争环境仍需补充核查。",
-                ["行业协会、统计机构或研究机构的原始行业材料"],
-            )
         manifest_payload = {
             "stock_code": request.stock_code,
             "question": request.question,
@@ -144,16 +126,9 @@ class FinSightResearchBoardService:
         for item in items:
             publishers[item.news.publisher] = publishers.get(item.news.publisher, 0) + 1
         published = [item.news.published_at for item in items if item.news.published_at]
-        limitations = [
-            "积极、压力和背景仅是对来源文本的分类，不是企业经营评级、股票预测或因果判断。",
-            "来源陈述与原文一致不等于事实已独立验证；候选对照也不判断哪一来源真实。",
-            f"当前使用 {len(items)} 份直接材料，另有 {upstream_only_count} 份 upstream_only 线索未进入公司结论。",
-        ]
-        if request.published_after or request.published_before:
-            limitations.extend([
-                "时间截断只依据来源 published_at，包含边界时刻；缺失发布时间的材料不进入本次研究。",
-                "这不是当时完整信息环境回放：采集时间、后续更正和未收录材料仍可能影响研究结论。",
-            ])
+        limitations = []
+        if upstream_only_count:
+            limitations.append(f"财经频道中有 {upstream_only_count} 条材料未直接提及该公司。")
         if excluded_count:
             limitations.append(
                 f"默认隔离了 {excluded_count} 份低相关提及或多股行情汇总；它们仍保留在新闻底账，不计入本板结论。"
@@ -188,6 +163,7 @@ class FinSightResearchBoardService:
                     relevance[item.news_id].level != "headline" for item in items
                 ),
                 "excluded_low_relevance_count": excluded_count,
+                "duplicate_title_count": duplicate_title_count,
                 "excluded_mention_count": exclusion_counts["mention"],
                 "excluded_market_roundup_count": exclusion_counts["market_roundup"],
                 "include_low_relevance": request.include_low_relevance,

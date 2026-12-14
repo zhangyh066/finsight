@@ -60,6 +60,7 @@ export interface AnalysisResult {
   prompt_version: string | null;
   flags: string[];
   wall_ms: number | null;
+  input_scope?: "content" | "title";
 }
 
 export interface NewsAnalysisResponse {
@@ -451,6 +452,7 @@ export interface ResearchBoard {
     time_filter_basis?: "source_published_at";
     included_low_relevance_count?: number;
     excluded_low_relevance_count?: number;
+    duplicate_title_count?: number;
     excluded_mention_count?: number;
     excluded_market_roundup_count?: number;
     include_low_relevance?: boolean;

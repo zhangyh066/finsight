@@ -30,19 +30,19 @@ export default async function HomePage() {
     <>
       <section className="home-hero">
         <div className="hero-copy">
-          <h1>读懂财经信息，<br />从证据开始。</h1>
+          <h1>读懂公司近期<br />发生了什么。</h1>
           <p>
-            FinSight 把新闻原文、模型分析和事件复核分开放置。
-            你得到的不只是一个答案，还有它来自哪里、能证明什么，以及还缺少什么。
+            输入六位股票代码，FinSight 自动汇总近期新闻和公司公告。
+            FinCUGE 为每条新闻分析标题情绪，你可以按时间、情绪和来源直接阅读。
           </p>
           <div className="hero-actions">
-            <Link href="/research" className="button button-accent">打开证据研究板</Link>
-            <Link href="/news" className="button button-secondary">查看新闻底账</Link>
+            <Link href="/research" className="button button-accent">开始公司研究</Link>
+            <Link href="/news" className="button button-secondary">浏览财经新闻</Link>
           </div>
         </div>
         <div className="evidence-proof">
-          <div className="proof-chain" aria-label="证据处理环节">
-            <span>原始材料</span><i aria-hidden="true" /><span>模型分析</span><i aria-hidden="true" /><span>人工复核</span>
+          <div className="proof-chain" aria-label="新闻研究流程">
+            <span>近期新闻</span><i aria-hidden="true" /><span>标题情绪</span><i aria-hidden="true" /><span>原文链接</span>
           </div>
           {sample ? (
             <>
@@ -54,9 +54,9 @@ export default async function HomePage() {
                 <div><dt>材料范围</dt><dd>{sample.content_scope === "excerpt" ? "feed 摘要或必要片段" : "仅元数据"}</dd></div>
               </dl>
               <div className="proof-boundary">
-                <span>这条材料能证明什么？</span>
-                <strong>只证明 {sample.publisher} 在该时间发布了这段内容。</strong>
-                <p>模型情绪、相似报道和企业实际经营状况，需要分别核查。</p>
+                <span>一条新闻，完整读懂</span>
+                <strong>标题情绪、领域分类、事件主体与来源摘要。</strong>
+                <p>打开新闻即可查看 FinCUGE 的分析结果。</p>
               </div>
               <div className="proof-links">
                 <Link href={`/news/${encodeURIComponent(sample.news_id)}`}>查看材料与模型分析</Link>
@@ -66,47 +66,43 @@ export default async function HomePage() {
             </>
           ) : (
             <div className="proof-boundary">
-              <span>当前没有可展示的新闻材料</span>
-              <strong>缺少数据时，FinSight 不生成替代内容。</strong>
-              <Link href="/news">前往新闻底账</Link>
+              <span>新闻库还是空的</span>
+              <strong>从一次公司研究开始，自动获取近期新闻。</strong>
+              <Link href="/research">开始公司研究</Link>
             </div>
           )}
         </div>
       </section>
 
-      <section className="ledger" aria-label="数据覆盖">
+      <section className="ledger" aria-label="新闻库概况">
         <div className="section-header">
           <div>
-            <h2>采集底账</h2>
-            <p>只描述当前数据库，不代表全网信息或市场热度。</p>
+            <h2>你的财经新闻库</h2>
+            <p>持续积累公司新闻、官方公告和财经频道内容。</p>
           </div>
-          <span className="small muted">最新原始发布时间：{formatDate(stats.latest_published_at)}</span>
+          <span className="small muted">最近发布：{formatDate(stats.latest_published_at)}</span>
         </div>
         <div className="stats-grid">
           <div className="stat-card">
-            <span className="stat-label">已采集新闻</span>
+            <span className="stat-label">新闻与公告</span>
             <strong className="stat-value">{formatNumber(stats.news_total)}</strong>
-            <span className="stat-note">真实记录，包含摘要或必要片段</span>
+            <span className="stat-note">来源与发布时间</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">模型完成任务</span>
+            <span className="stat-label">FinCUGE 分析结果</span>
             <strong className="stat-value">{formatNumber(analysis.task_success_count)}</strong>
-            <span className="stat-note">累计调用结果，不是分类准确率</span>
+            <span className="stat-note">标题情绪、领域与主体</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">新闻向量索引</span>
+            <span className="stat-label">可检索新闻</span>
             <strong className="stat-value">{formatNumber(retrieval.n_documents)}</strong>
-            <span className="stat-note">{retrieval.dimensions} 维 · {retrieval.current ? "当前版本" : "需要更新"}</span>
+            <span className="stat-note">{retrieval.current ? "索引已更新" : "索引待更新"}</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">已复核事件</span>
+            <span className="stat-label">事件档案</span>
             <strong className="stat-value">{formatNumber(events.length)}</strong>
-            <span className="stat-note">候选不会自动合并为事实事件</span>
+            <span className="stat-note">跨新闻时间线</span>
           </div>
-        </div>
-        <div className="alert alert-info">
-          模型评估状态为 <strong>{analysis.evaluation_status}</strong>，Macro-F1 为 <strong>{analysis.macro_f1 ?? "未标注"}</strong>。
-          采集数量、模型调用次数和相似度都不能替代人工评估。
         </div>
       </section>
 
@@ -124,7 +120,7 @@ export default async function HomePage() {
               {latest.items.map((news) => <NewsCard key={news.news_id} news={news} />)}
             </div>
           ) : (
-            <EmptyState title="当前没有新闻材料" detail="请先检查采集服务和数据来源；系统不会生成新闻补齐页面。" />
+            <EmptyState title="还没有新闻" detail="开始一次公司研究，即可获取近期新闻。" />
           )}
         </section>
 
@@ -132,7 +128,7 @@ export default async function HomePage() {
           <div className="section-header">
             <div>
               <h2>主题与事件</h2>
-              <p>主题关联不等于事件关联。</p>
+              <p>从主题进入相关新闻与事件时间线。</p>
             </div>
             <Link href="/topics" className="section-link">全部主题</Link>
           </div>
@@ -143,7 +139,7 @@ export default async function HomePage() {
                   <h3>{topic.canonical_name}</h3>
                   <span className="topic-count">{topic.news_count}</span>
                 </div>
-                <p>条相关新闻，{topic.event_count} 个已复核事件</p>
+                <p>条相关新闻，{topic.event_count} 个事件档案</p>
                 <StatusBadge status={topic.event_count ? "confirmed" : "candidate"} />
               </Link>
             ))}

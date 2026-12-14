@@ -32,7 +32,7 @@ export default async function NewsDetailPage({ params }: { params: Promise<{ id:
               <h2>原始材料</h2>
               <StatusBadge status={news.content_scope === "excerpt" ? "partial" : news.processing_status} />
             </div>
-            <p className="small muted">以下内容来自来源 feed，模型生成内容不会覆盖原文。</p>
+            <p className="small muted">新闻标题与上游来源摘要。</p>
             <div className="content-box">{news.content || "仅有元数据与原始链接。"}</div>
             <div className="news-actions">
               <a href={news.original_url} target="_blank" rel="noreferrer" className="text-link">打开原始来源 ↗</a>
@@ -41,12 +41,12 @@ export default async function NewsDetailPage({ params }: { params: Promise<{ id:
           </section>
           <section className="card mt-3">
             <h2>FinCUGE 模型分析</h2>
-            <p className="small muted">仅描述输入文本，不构成经营事实、股价预测或投资建议。</p>
+            <p className="small muted">情绪、领域和事件主体的模型分析结果。</p>
             <div className="three-column mt-2">
               {analysis.items.map((item) => (
                 <div className="topic-card" key={item.analysis_id}>
                   <div className="news-meta">
-                    <h3>{taskNames[item.task]}</h3>
+                    <h3>{item.task === "emotion" && item.input_scope === "title" ? "标题情绪" : taskNames[item.task]}</h3>
                     <StatusBadge status={item.decision ?? item.status} />
                   </div>
                   <p className="news-title">{item.answer ?? "未形成有效输出"}</p>
@@ -73,11 +73,6 @@ export default async function NewsDetailPage({ params }: { params: Promise<{ id:
           </dl>
           <h3 className="mt-3">内容哈希</h3>
           <p className="code">{news.content_hash ?? "无"}</p>
-          <h3 className="mt-3">限制说明</h3>
-          <ul className="plain-list">
-            {news.limitations.map((item) => <li key={item}>{item}</li>)}
-            {analysis.limitations.map((item) => <li key={item}>{item}</li>)}
-          </ul>
         </aside>
       </div>
     </>

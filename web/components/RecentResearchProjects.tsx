@@ -30,7 +30,7 @@ export function RecentResearchProjects({ refreshKey, activeRunId }: {
   return (
     <details className="card recent-projects" open={!activeRunId}>
       <summary>最近研究</summary>
-      <p className="small muted">直接回到之前的任务、研究简报和 Artifact，不需要复制任何 ID。</p>
+      <p className="small muted">直接回到之前的任务、研究简报和已保存的研究文档。</p>
       {error && <div className="alert alert-error">{error}</div>}
       {!error && projects.length === 0 && <p className="small muted">还没有研究。输入企业代码和关心的问题，即可开始第一次研究。</p>}
       <div className="recent-project-list">
