@@ -19,12 +19,20 @@ class RelevanceAssessment:
     reason: str
 
 
-def assess_company_relevance(company, news) -> RelevanceAssessment:
+def assess_company_relevance(company, news, match_type=None) -> RelevanceAssessment:
     title = news.title or ""
     if any(pattern.search(title) for pattern in MARKET_ROUNDUP_PATTERNS):
         return RelevanceAssessment(
             "market_roundup",
             "标题符合多股行情或交易汇总特征，默认不进入公司经营研究结论。",
+        )
+    if (
+        news.source_type == "exchange_disclosure"
+        and match_type in {"company_name", "stock_code"}
+    ):
+        return RelevanceAssessment(
+            "headline",
+            "官方披露按企业代码查询且正文直接命中企业身份；公告标题无需重复公司名。",
         )
     if company.display_name.casefold() in title.casefold() or company.stock_code in title:
         return RelevanceAssessment("headline", "企业名称或股票代码直接出现在标题中。")

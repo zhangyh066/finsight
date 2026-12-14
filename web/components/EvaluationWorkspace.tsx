@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   EvaluationHumanLabels,
   EvaluationRecord,
   EvaluationReport,
   EvaluationReviewResponse,
+  EvaluationSample,
   SimulatedEvaluationReport,
 } from "../lib/api";
 import { formatConfidence, formatDate } from "../lib/format";
@@ -22,6 +23,14 @@ function metric(value: number | null | undefined): string {
 
 function ModelOutput({ record, task }: { record: EvaluationRecord; task: "emotion" | "newscat" | "entity" }) {
   const output = record.model_outputs[task];
+  if (!output) {
+    return (
+      <div className="model-output blind-output">
+        <span className="eyebrow">分层盲审</span>
+        <p className="small muted">模型结果已隐藏。请先独立提交人工标签，保存后再显示模型对照。</p>
+      </div>
+    );
+  }
   return (
     <div className="model-output">
       <span className="eyebrow">模型对照（不是人工标签）</span>
@@ -217,7 +226,62 @@ export function EvaluationWorkspace({ initialItems, initialMetrics, initialSimul
   const [simulatedBusy, setSimulatedBusy] = useState(false);
   const [simulatedError, setSimulatedError] = useState("");
   const [metricsError, setMetricsError] = useState("");
+  const [sample, setSample] = useState<EvaluationSample | null>(null);
+  const [sampleBusy, setSampleBusy] = useState(false);
+  const [sampleError, setSampleError] = useState("");
   const selected = items.find((item) => item.news_id === selectedId) ?? items[0];
+
+  function applySample(result: EvaluationSample) {
+    setSample(result);
+    setItems(result.items);
+    setSelectedId(result.items[0]?.news_id ?? "");
+  }
+
+  async function loadSample(sampleId: string) {
+    setSampleError("");
+    try {
+      const response = await fetch(`/api/evaluation/samples?sample_id=${encodeURIComponent(sampleId)}`, { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "盲审样本读取失败");
+      applySample(payload as EvaluationSample);
+    } catch (error) {
+      setSampleError(error instanceof Error ? error.message : "盲审样本读取失败");
+    }
+  }
+
+  useEffect(() => {
+    const sampleId = window.localStorage.getItem("finsight.evaluation.sample_id");
+    if (sampleId) void loadSample(sampleId);
+  }, []);
+
+  async function createSample() {
+    setSampleBusy(true);
+    setSampleError("");
+    try {
+      const response = await fetch("/api/evaluation/samples", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_count: 30, seed: "finsight-minimum-truth-v1" }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "盲审样本创建失败");
+      const result = payload as EvaluationSample;
+      window.localStorage.setItem("finsight.evaluation.sample_id", result.sample_id);
+      applySample(result);
+    } catch (error) {
+      setSampleError(error instanceof Error ? error.message : "盲审样本创建失败");
+    } finally {
+      setSampleBusy(false);
+    }
+  }
+
+  function exitSample() {
+    window.localStorage.removeItem("finsight.evaluation.sample_id");
+    setSample(null);
+    setItems(initialItems);
+    setSelectedId(initialItems[0]?.news_id ?? "");
+    setSampleError("");
+  }
 
   async function refreshMetrics() {
     try {
@@ -234,6 +298,7 @@ export function EvaluationWorkspace({ initialItems, initialMetrics, initialSimul
   function saved(record: EvaluationRecord) {
     setItems((current) => current.map((item) => item.news_id === record.news_id ? record : item));
     void refreshMetrics();
+    if (sample) void loadSample(sample.sample_id);
   }
 
   async function runSimulated() {
@@ -289,6 +354,22 @@ export function EvaluationWorkspace({ initialItems, initialMetrics, initialSimul
             ))}
           </details>
         )}
+      </section>
+      <section className="metrics-panel blind-sample-panel">
+        <div className="section-header">
+          <div>
+            <span className="eyebrow">最小人工真值 · 固定分层盲审</span>
+            <h2>{sample ? `已复核 ${sample.reviewed_count}/${sample.items.length} 条` : "先独立判断，再查看模型答案"}</h2>
+          </div>
+          <div className="news-actions">
+            {sample && <StatusBadge status={sample.status} />}
+            <button className="button button-secondary" type="button" disabled={sampleBusy} onClick={() => void createSample()}>{sampleBusy ? "正在准备…" : sample ? "恢复当前 30 条盲审" : "开始 30 条分层盲审"}</button>
+            {sample && <button className="button" type="button" onClick={exitSample}>退出盲审</button>}
+          </div>
+        </div>
+        <p className="small muted">按来源与文本长度固定抽样，不根据模型答案挑选样本。实际人员提交前隐藏模型输出；模拟评审不会进入人工指标。</p>
+        {sampleError && <div className="alert alert-error">{sampleError}</div>}
+        {sample && <ul className="plain-list">{sample.limitations.map((item) => <li key={item}>{item}</li>)}</ul>}
       </section>
       <div className="evaluation-layout">
         <aside className="evaluation-queue" aria-label="待评审新闻队列">

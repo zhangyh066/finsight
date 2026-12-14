@@ -45,5 +45,6 @@ def known_feed_id(feed_id: str) -> bool:
     if get_source(feed_id) is not None:
         return True
     from app.finsight.akshare_feeds import FEED_BY_ID
+    from app.finsight.cninfo_disclosure import CNINFO_SOURCE
     from app.finsight.stock_news import STOCK_NEWS_SOURCE
-    return feed_id in FEED_BY_ID or feed_id == STOCK_NEWS_SOURCE.feed_id
+    return feed_id in FEED_BY_ID or feed_id in {STOCK_NEWS_SOURCE.feed_id, CNINFO_SOURCE.feed_id}

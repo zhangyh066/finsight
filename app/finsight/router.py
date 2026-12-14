@@ -4,17 +4,23 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi.responses import HTMLResponse
 
 from app.finsight.agent import FinSightAgent
+from app.finsight.agent_store import AgentRepository
 from app.finsight.akshare_feeds import AKSHARE_FEEDS, AkShareFeedService, source_view
 from app.finsight.analysis import FinSightAnalysisService
 from app.finsight.companies import FinSightCompanyService
 from app.finsight.company_store import CompanyRepository
+from app.finsight.cninfo_disclosure import CninfoDisclosureService
 from app.finsight.event_store import EventError
 from app.finsight.evaluation_service import EvaluationError
 from app.finsight.ingestion import FinSightIngestionService
 from app.finsight.maintenance import CORE_STEPS, run_maintenance
 from app.finsight.research_board import FinSightResearchBoardService
+from app.finsight.playbooks import ResearchPlaybookPlanner
+from app.finsight.research_project import ResearchProjectService
+from app.finsight.research_run import ResearchRunService
 from app.finsight.stock_news import AkShareStockNewsService
 from app.finsight.models import (
     AgentAskRequest,
@@ -29,6 +35,7 @@ from app.finsight.models import (
     CandidateRun,
     CollectionRun,
     CompanyCollectionBatch,
+    DisclosureCollectionRequest,
     CompanyCollectionRequest,
     CompanyNewsResponse,
     CompanyWatchItem,
@@ -43,6 +50,8 @@ from app.finsight.models import (
     EvaluationReport,
     EvaluationReviewRequest,
     EvaluationReviewResponse,
+    EvaluationSampleRequest,
+    EvaluationSampleResponse,
     FinSightStats,
     NewsAnalysisResponse,
     NewsItem,
@@ -52,8 +61,15 @@ from app.finsight.models import (
     ResearchBoardRequest,
     ResearchBoardResponse,
     ResearchBoardSummary,
+    ResearchAnnotationRequest,
+    ResearchArtifactRequest,
+    ResearchArtifactResponse,
     ResearchCompareRequest,
     ResearchCompareResponse,
+    ResearchProjectResponse,
+    ResearchProjectSummary,
+    ResearchRunRequest,
+    ResearchRunResponse,
     ResearchSnapshotCompareRequest,
     ResearchSnapshotDiffResponse,
     SchedulerRunResult,
@@ -88,6 +104,7 @@ def create_finsight_router(
     store, fetcher, analyzer=None, retrieval=None, events=None, agent=None,
     topics=None, briefings=None, scheduler=None, evaluation=None, stock_news=None,
     companies=None, akshare_feeds=None, research_board=None, simulated_evaluation=None,
+    research_runs=None, disclosures=None, playbook_planner=None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/finsight", tags=["finsight"])
     ingestion = FinSightIngestionService(store, fetcher)
@@ -96,7 +113,9 @@ def create_finsight_router(
     stock_ingestion = stock_news or AkShareStockNewsService(
         store, companies=company_repository
     )
-    akshare_ingestion = akshare_feeds or AkShareFeedService(store)
+    akshare_ingestion = akshare_feeds or AkShareFeedService(
+        store, companies=company_repository
+    )
     company_service = FinSightCompanyService(company_repository, stock_ingestion)
     analysis = FinSightAnalysisService(store, analyzer) if analyzer is not None else None
     simulated_service = simulated_evaluation or (
@@ -104,6 +123,39 @@ def create_finsight_router(
         if evaluation is not None else None
     )
     operation_lock = threading.Lock()
+    disclosure_service = disclosures or CninfoDisclosureService(
+        store, companies=company_repository
+    )
+    entity_aliases = {
+        company.display_name: company.stock_code
+        for company in company_repository.list(include_disabled=True)
+    }
+    for name, code in {
+        "宁德时代": "300750", "贵州茅台": "600519", "中国平安": "601318", "比亚迪": "002594",
+    }.items():
+        entity_aliases.setdefault(name, code)
+    planner = playbook_planner or ResearchPlaybookPlanner(
+        rewriter=analyzer,
+        entity_aliases=entity_aliases,
+    )
+    research_run_service = research_runs or ResearchRunService(
+        store,
+        company_repository,
+        research_service,
+        company_service.collect,
+        recover_interrupted=True,
+        disclosure_collector=disclosure_service.collect,
+        planner=planner,
+        entity_aliases=entity_aliases,
+        channel_collector=akshare_ingestion.collect,
+        channels=tuple(definition.source.feed_id for definition in AKSHARE_FEEDS if definition.supported),
+    )
+    research_project_service = ResearchProjectService(
+        store,
+        research_run_service,
+        research_service,
+        agent.repository if agent is not None else AgentRepository(store),
+    )
 
     @contextmanager
     def exclusive_operation():
@@ -147,6 +199,18 @@ def create_finsight_router(
     def collect_stock_news(request: StockNewsCollectionRequest):
         with exclusive_operation():
             return stock_ingestion.collect(request.stock_code, request.limit)
+
+    @router.post("/disclosures/cninfo/collections", response_model=CollectionRun)
+    def collect_cninfo_disclosures(request: DisclosureCollectionRequest):
+        if company_repository.get(request.stock_code) is None:
+            raise HTTPException(status_code=404, detail="关注企业不存在，请先发起研究或加入关注列表")
+        with exclusive_operation():
+            return disclosure_service.collect(
+                request.stock_code,
+                request.limit,
+                request.start_date,
+                request.end_date,
+            )
 
     @router.get("/companies", response_model=list[CompanyWatchItem])
     def list_companies(include_disabled: bool = False):
@@ -200,6 +264,97 @@ def create_finsight_router(
             raise HTTPException(status_code=404, detail="关注企业不存在，请先加入关注列表") from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/research/runs", response_model=ResearchRunResponse, status_code=202)
+    def start_research_run(request: ResearchRunRequest):
+        normalized = request.model_copy(update={
+            "published_after": _utc(request.published_after),
+            "published_before": _utc(request.published_before),
+        })
+        if not operation_lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="另一项研究或维护任务正在执行，请稍后重试")
+        try:
+            return research_run_service.start(
+                normalized, after_release=operation_lock.release
+            )
+        except KeyError as exc:
+            operation_lock.release()
+            raise HTTPException(status_code=404, detail="关注企业不存在") from exc
+        except ValueError as exc:
+            operation_lock.release()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception:
+            operation_lock.release()
+            raise
+
+    @router.get("/research/runs/{run_id}", response_model=ResearchRunResponse)
+    def get_research_run(run_id: str = Path(pattern=r"^research_run:[0-9a-f]{32}$")):
+        response = research_run_service.get(run_id)
+        if response is None:
+            raise HTTPException(status_code=404, detail="研究任务不存在")
+        return response
+
+    @router.get("/research/projects", response_model=list[ResearchProjectSummary])
+    def list_research_projects(limit: int = Query(default=20, ge=1, le=100)):
+        return research_project_service.list(limit=limit)
+
+    @router.get("/research/projects/{run_id}", response_model=ResearchProjectResponse)
+    def get_research_project(run_id: str = Path(pattern=r"^research_run:[0-9a-f]{32}$")):
+        try:
+            return research_project_service.get(run_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="研究项目不存在") from exc
+
+    @router.post("/research/projects/{run_id}/artifact", response_model=ResearchArtifactResponse)
+    def create_research_artifact(
+        request: ResearchArtifactRequest,
+        run_id: str = Path(pattern=r"^research_run:[0-9a-f]{32}$"),
+    ):
+        try:
+            return research_project_service.create_artifact(run_id, title=request.title)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="研究项目不存在") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.get("/research/artifacts/{artifact_id}", response_model=ResearchArtifactResponse)
+    def get_research_artifact(artifact_id: str):
+        try:
+            return research_project_service.get_artifact(artifact_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Artifact 不存在") from exc
+
+    @router.get("/research/artifacts/{artifact_id}/export")
+    def export_research_artifact(
+        artifact_id: str,
+        download: bool = False,
+    ):
+        try:
+            artifact, content = research_project_service.export_artifact(artifact_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Artifact 不存在") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        headers = {
+            "Content-Security-Policy": (
+                "default-src 'none'; style-src 'unsafe-inline'; img-src https:; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        }
+        if download:
+            headers["Content-Disposition"] = f'attachment; filename="finsight-{artifact_id[-8:]}.html"'
+        return HTMLResponse(content=content, headers=headers)
+
+    @router.post("/research/artifacts/{artifact_id}/annotations", response_model=ResearchArtifactResponse)
+    def annotate_research_artifact(
+        request: ResearchAnnotationRequest,
+        artifact_id: str,
+    ):
+        try:
+            return research_project_service.annotate(artifact_id, request)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Artifact 不存在") from exc
 
     @router.post("/research/board", response_model=ResearchBoardResponse)
     def generate_research_board(request: ResearchBoardRequest):
@@ -360,6 +515,21 @@ def create_finsight_router(
                 "limitations": limitations,
             })
         return stats
+
+    @router.post("/evaluation/samples", response_model=EvaluationSampleResponse)
+    def create_evaluation_sample(request: EvaluationSampleRequest):
+        if evaluation is None:
+            raise HTTPException(status_code=503, detail="人工评估服务未配置")
+        return evaluation.create_sample(request)
+
+    @router.get("/evaluation/samples/{sample_id}", response_model=EvaluationSampleResponse)
+    def get_evaluation_sample(sample_id: str = Path(pattern=r"^eval:[0-9a-f]{24}$")):
+        if evaluation is None:
+            raise HTTPException(status_code=503, detail="人工评估服务未配置")
+        response = evaluation.get_sample(sample_id)
+        if response is None:
+            raise HTTPException(status_code=404, detail="盲审样本不存在")
+        return response
 
     @router.get("/evaluation/queue", response_model=EvaluationQueueResponse)
     def evaluation_queue(
@@ -640,6 +810,8 @@ def create_finsight_router(
     def agent_chat(request: AgentAskRequest):
         if agent is None:
             raise HTTPException(status_code=503, detail="FinSight Agent 未配置")
+        if request.research_run_id and research_run_service.get(request.research_run_id) is None:
+            raise HTTPException(status_code=404, detail="关联研究任务不存在")
         return agent.run(request)
 
     @router.get("/agent/sessions", response_model=list[AgentResponse])

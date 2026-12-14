@@ -112,6 +112,36 @@ TABLE_SPECS = (
         "scheduler_state", ("singleton", "run_count", "last_run_json"),
         ("singleton",), ("last_run_json",),
     ),
+    table(
+        "company_watchlist",
+        ("company_id", "stock_code", "display_name", "name_source", "enabled", "created_at", "updated_at"),
+        ("company_id",), timestamp_columns=("created_at", "updated_at"),
+    ),
+    table(
+        "company_news",
+        ("company_id", "news_id", "query_stock_code", "matched_alias", "match_type",
+         "first_collected_at", "last_collected_at"),
+        ("company_id", "news_id"), timestamp_columns=("first_collected_at", "last_collected_at"),
+    ),
+    table(
+        "research_boards", ("board_id", "company_id", "question", "created_at", "response_json"),
+        ("board_id",), ("response_json",), ("created_at",),
+    ),
+    table(
+        "research_runs",
+        ("run_id", "company_id", "status", "current_stage", "board_id", "created_at", "finished_at", "run_json"),
+        ("run_id",), ("run_json",), ("created_at", "finished_at"),
+    ),
+    table(
+        "research_artifacts",
+        ("artifact_id", "run_id", "title", "created_at", "manifest_hash", "html_content"),
+        ("artifact_id",), timestamp_columns=("created_at",),
+    ),
+    table(
+        "research_annotations",
+        ("annotation_id", "artifact_id", "author", "text", "created_at"),
+        ("annotation_id",), timestamp_columns=("created_at",),
+    ),
 )
 
 IDENTITY_TABLES = frozenset({"news_revisions", "finsight_event_revisions", "agent_tool_logs"})
@@ -289,4 +319,61 @@ CREATE TABLE IF NOT EXISTS scheduler_state (
     run_count INTEGER NOT NULL DEFAULT 0,
     last_run_json JSONB
 );
+CREATE TABLE IF NOT EXISTS company_watchlist (
+    company_id TEXT PRIMARY KEY,
+    stock_code TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    name_source TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS company_news (
+    company_id TEXT NOT NULL REFERENCES company_watchlist(company_id),
+    news_id TEXT NOT NULL REFERENCES news(news_id) ON DELETE CASCADE,
+    query_stock_code TEXT NOT NULL,
+    matched_alias TEXT,
+    match_type TEXT NOT NULL,
+    first_collected_at TIMESTAMPTZ NOT NULL,
+    last_collected_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (company_id,news_id)
+);
+CREATE INDEX IF NOT EXISTS idx_company_news_company ON company_news(company_id,last_collected_at);
+CREATE INDEX IF NOT EXISTS idx_company_news_news ON company_news(news_id);
+CREATE TABLE IF NOT EXISTS research_boards (
+    board_id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    response_json JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_boards_company ON research_boards(company_id,created_at);
+CREATE TABLE IF NOT EXISTS research_runs (
+    run_id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    current_stage TEXT NOT NULL,
+    board_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ,
+    run_json JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_runs_company ON research_runs(company_id,created_at);
+CREATE TABLE IF NOT EXISTS research_artifacts (
+    artifact_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES research_runs(run_id),
+    title TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    manifest_hash TEXT NOT NULL,
+    html_content TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_artifacts_run ON research_artifacts(run_id,created_at);
+CREATE TABLE IF NOT EXISTS research_annotations (
+    annotation_id TEXT PRIMARY KEY,
+    artifact_id TEXT NOT NULL REFERENCES research_artifacts(artifact_id) ON DELETE CASCADE,
+    author TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_annotations_artifact ON research_annotations(artifact_id,created_at);
 """

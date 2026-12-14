@@ -34,3 +34,26 @@ test("decoded dynamic IDs reach the backend without double encoding", async (con
   }
   assert.equal(urls.length, 512);
 });
+
+
+test("agent request accepts a new conversation and preserves research_run_id", async () => {
+  const { normalizeAgentRequest } = await import("../lib/agentRequest.ts");
+  const runId = `research_run:${"a".repeat(32)}`;
+  const result = normalizeAgentRequest({
+    question: "宁德时代近期经营怎么样？",
+    top_k: 3,
+    conversation_id: null,
+    research_run_id: runId,
+  });
+  assert.deepEqual(result, {
+    ok: true,
+    value: {
+      question: "宁德时代近期经营怎么样？",
+      top_k: 3,
+      conversation_id: null,
+      research_run_id: runId,
+    },
+  });
+  const invalid = normalizeAgentRequest({ question: "测试", research_run_id: "invalid" });
+  assert.deepEqual(invalid, { ok: false, error: "research_run_id 格式无效" });
+});

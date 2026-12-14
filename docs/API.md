@@ -300,6 +300,18 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 
 ## FinSight 人工评估
 
+### `POST /api/finsight/evaluation/samples`
+
+```json
+{"target_count": 30, "seed": "finsight-minimum-truth-v1"}
+```
+
+创建固定、可恢复的分层盲审样本，按来源与文本长度轮换，目标 3–100 条。相同样本重复创建返回同一 `eval:<24位hex>`，不复制任务。不足目标数量返回 partial，不补入已评审或模拟记录。提交前 `model_outputs={}`，不展示模型答案；实际人员提交后才显示模型对照、真实进度和指标。样本分布不代表总体新闻分布。
+
+### `GET /api/finsight/evaluation/samples/{sample_id}`
+
+返回固定样本、人工评审状态和有效进度；已复核记录显示模型对照，未复核记录继续保持盲审。样本不存在返回 404。Agent 不得代填人工标签，模拟评审与人工真值继续分账。
+
 ### `GET /api/finsight/evaluation/queue`
 
 按 `feed_id / limit / offset` 获取真实文本、当前模型输出、独立人工标签和评审状态。只返回三项当前正文分析完整的新闻，另报告不完整、已评审、待复核和过期评审数量。模型预测不会自动复制到 human_labels。
@@ -330,7 +342,7 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 
 `snapshot_current=false` 时返回最后成功快照的 `manifest_hash / snapshot_created_at`，结果不包含尚未重建的采集或正文变化。新格式文件快照和 pgvector 快照内嵌当时的原始记录，Agent 不得按 news_id 读取当前正文来拼接旧向量。升级前的旧格式缺少独立快照证据时，Agent 会要求先重建或迁移一次，而不是静默混用；严格调用仍可要求 `require_current=true`。索引缺失、快照损坏或子进程失败明确报错，不调用生成模型补答案。
 
-构建命令：`PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_build_index.py`。文件索引是默认兼容实现；另有已验证的 PostgreSQL + pgvector 后端，使用 `FIP_FINSIGHT_RETRIEVAL_BACKEND=pgvector` 和 `FIP_FINSIGHT_PG_DSN` 启用。向量迁移见 `scripts/finsight_migrate_postgres.py`、`docs/PostgreSQL本地启动.md` 和 `docs/FinSight-PostgreSQL检索第十阶段.md`。18 张 FinSight 业务表可用 `scripts/finsight_migrate_business_postgres.py` 复制并逐行核验。调度状态、简报、Agent 会话日志和主题可分别通过 `FIP_FINSIGHT_SCHEDULER_STORE=postgres`、`FIP_FINSIGHT_BRIEFING_STORE=postgres`、`FIP_FINSIGHT_AGENT_STORE=postgres`、`FIP_FINSIGHT_TOPIC_STORE=postgres` 切换运行时，迁移会跳过对应运行表并检测分叉；其他业务读写仍为 SQLite，旧 `platform.db` 不在该脚本范围内，详见 `docs/FinSight-PostgreSQL业务迁移第十二阶段.md`、`docs/FinSight-PostgreSQL简报运行时第二十四阶段.md`、`docs/FinSight-PostgreSQL-Agent运行时第二十五阶段.md` 和 `docs/FinSight-PostgreSQL主题运行时第二十六阶段.md`。
+构建命令：`PYTHONPATH=. ./.venv/Scripts/python.exe scripts/finsight_build_index.py`。文件索引是默认兼容实现；另有已验证的 PostgreSQL + pgvector 后端，使用 `FIP_FINSIGHT_RETRIEVAL_BACKEND=pgvector` 和 `FIP_FINSIGHT_PG_DSN` 启用。向量迁移见 `scripts/finsight_migrate_postgres.py`、`docs/PostgreSQL本地启动.md` 和 `docs/FinSight-PostgreSQL检索第十阶段.md`。24 张 FinSight 业务表可用 `scripts/finsight_migrate_business_postgres.py` 复制并逐行核验，包含公司关联、研究快照、研究任务、Artifact 与独立批注。调度状态、简报、Agent 会话日志和主题可分别通过 `FIP_FINSIGHT_SCHEDULER_STORE=postgres`、`FIP_FINSIGHT_BRIEFING_STORE=postgres`、`FIP_FINSIGHT_AGENT_STORE=postgres`、`FIP_FINSIGHT_TOPIC_STORE=postgres` 切换运行时，迁移会跳过对应运行表并检测分叉；其他业务读写仍为 SQLite，旧 `platform.db` 不在该脚本范围内，详见 `docs/FinSight-PostgreSQL业务迁移第十二阶段.md`、`docs/FinSight-PostgreSQL简报运行时第二十四阶段.md`、`docs/FinSight-PostgreSQL-Agent运行时第二十五阶段.md` 和 `docs/FinSight-PostgreSQL主题运行时第二十六阶段.md`。
 
 ## FinSight 候选事件与复核
 
@@ -556,6 +568,76 @@ ResearchReport 新增 `evidence_audit`，包含证据类型分层、唯一 evide
 ```
 
 通过独立子进程采集指定频道，限制按来源为 20–200 条。超时、空标题、缺链接和部分记录失败分别返回；用户设置的 limit 不算错误。采集后需核心维护才能进入最新模型与索引。
+
+### `POST /api/finsight/disclosures/cninfo/collections`
+
+```json
+{
+  "stock_code": "300750",
+  "limit": 10,
+  "start_date": "20261101",
+  "end_date": "20261214"
+}
+```
+
+通过现有 AKShare 只读查询巨潮公告元数据，单次处理 1–20 份；日期为有效 `YYYYMMDD`，缺省查询最近 45 天。保留巨潮 announcementId、材料类型、报告期和详情页，并构造同源静态 PDF 地址提取必要片段。企业必须先存在；统一研究任务会自动创建企业，不需要手动调用此接口。
+
+返回 `fetched_count`（上游本次总数）、`accepted_count`（实际成功入库数）、新增/已有/更新数量及结构化错误。另有未采集数量只属于用户上限，不算失败。PDF 提取失败的记录保留 `metadata_only` 并计入降级，不能按元数据数量宣称正文覆盖。该接口不是巨潮官方授权 API，也不表示完整公告库或全文转载权。
+
+### `POST /api/finsight/research/runs`
+
+启动统一研究任务，HTTP 202 返回 `research_run:<32位小写hex>`。请求体在 `ResearchBoardRequest` 基础上增加可选 `company_name` 和 `collect_limit`（1–100，默认 100）：
+
+```json
+{
+  "stock_code": "300750",
+  "company_name": "宁德时代",
+  "question": "这家公司近期有哪些积极因素、压力信号和未知问题？",
+  "limit": 20,
+  "comparison_limit": 10,
+  "include_low_relevance": false
+}
+```
+
+`playbook` 默认为 `auto`，可选 `company_event_review / period_comparison / policy_tracking`。规则优先解析，只有歧义请求才复用同一 FinCUGE 原始 Qwen3 底座生成候选计划；最多 256 tokens，继续单实例串行，不加载第二份模型。`period_before / period_after` 用于两期比较，`policy_topic` 用于政策追踪；`stock_code` 仅政策追踪可留空。非法 JSON、未知企业、证据 ID、链接、缺失参数或日期倒置不会进入模糊研究。
+
+三种返回结构分别为：公司事件 `board`；两期比较 `board + comparison_board + comparison`；政策追踪 `policy_result`（官方材料、覆盖统计、未知事项和 manifest_hash）。`planning_method` 区分 `explicit / rules / qwen3_base`，`planning_reason` 保存可解释的计划依据。政策材料只做官方来源字面命中，媒体转述单独计数，不生成政策影响或市场判断。
+
+任务按 `collection → analysis → index → research` 执行，只完成研究所需步骤，不隐式宣称主题、事件候选或 PostgreSQL 迁移已更新。采集阶段依次尝试 AKShare 个股新闻、巨潮公告和启用的东方财富、富途牛牛、同花顺财经频道，每个来源独立降级；频道按企业名称或代码直接命中建立关联，未命中只保留上游线索。新代码自动建立本地企业研究对象，不要求先到公司管理页注册。模型阶段处理当前全部待分析新闻并保持 FinCUGE 单实例串行；主题与事件候选仍使用显式维护入口。
+
+`current_stage / steps / limitations` 提供真实进度。采集、模型或索引失败时可降级使用已有真实材料并返回 `partial`，不生成模拟新闻、模型结果或最新索引；研究简报生成失败才返回 `error`。同一 API 进程与采集、维护共用防重入锁，并发任务返回 409。未完成任务在服务重启后标记 `interrupted`，已保存数据保留，可重新发起；不会将重启前的 running 永久保留。
+
+### `GET /api/finsight/research/runs/{run_id}`
+
+返回任务当前状态、已完成步骤、结构化错误代码、降级说明以及完成后的 `board_id / board`。用于前端轮询，不需要用户理解或手动调用维护接口。任务不存在返回 404。
+
+### `GET /api/finsight/research/projects`
+
+按创建时间倒序返回最近研究项目。`project_id` 直接复用 `research_run_id`，包含企业或政策主题、状态、材料数、更新时间和 Artifact 数，不复制新闻或快照。
+
+### `GET /api/finsight/research/projects/{run_id}`
+
+返回研究任务、同企业历史快照、Artifact 列表和 `conversation_ids`。对话只按 `research_run_id` 归集，不按名称猜测；政策项目的 boards 为空，policy_result 保留完整材料与缺口。
+
+### `POST /api/finsight/research/projects/{run_id}/artifact`
+
+为已完成公司或政策研究创建幂等 Artifact。请求体 `{"title": null}` 可使用默认标题；同一任务与输入清单重复调用返回同一 `artifact_id`，不生成副本。尚无研究结果返回 422。
+
+### `GET /api/finsight/research/artifacts/{artifact_id}`
+
+返回 Artifact 元数据、原研究任务、独立批注及边界。动态 ID 在客户端使用 URL 编码，后端解码后由 Pydantic 模型校验。
+
+### `GET /api/finsight/research/artifacts/{artifact_id}/export`
+
+导出不可变、无脚本 HTML，包含真实来源、材料、未知事项和执行记录；政策 Artifact 使用官方材料视图，两期 Artifact 附差异计数。导出前重新校验 manifest_hash，篡改版本返回 409。响应带 CSP、`nosniff`；`download=true` 增加下载响应头。该文件不是公网托管或全文转载授权。
+
+### `POST /api/finsight/research/artifacts/{artifact_id}/annotations`
+
+```json
+{"author": "实际人员标识", "text": "独立复核意见"}
+```
+
+追加人工批注，不修改证据 HTML、原研究快照或模型输出。作者与内容均不能为空，最长分别为 100 和 3000 字符；批注不是自动事实或人工模型指标。
 
 ### `POST /api/finsight/research/board`
 

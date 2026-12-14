@@ -45,6 +45,10 @@ class NewsItem(BaseModel):
     duplicate_of: str | None = None
     processing_status: Literal["collected", "partial"]
     parser_version: str
+    document_type: str = "news_report"
+    document_id: str | None = Field(default=None, max_length=100)
+    document_url: AnyHttpUrl | None = None
+    reporting_period: str | None = Field(default=None, max_length=40)
     limitations: list[str] = Field(default_factory=list)
 
     @field_validator("published_at", "collected_at")
@@ -190,6 +194,13 @@ class StockNewsCollectionRequest(BaseModel):
 
 class AkShareCollectionRequest(BaseModel):
     limit: int = Field(default=100, ge=1, le=200)
+
+
+class DisclosureCollectionRequest(BaseModel):
+    stock_code: str = Field(pattern=r"^\d{6}$")
+    limit: int = Field(default=10, ge=1, le=20)
+    start_date: str | None = Field(default=None, pattern=r"^20\d{6}$")
+    end_date: str | None = Field(default=None, pattern=r"^20\d{6}$")
 
 
 class CompanyWatchRequest(BaseModel):
@@ -451,6 +462,22 @@ class EvaluationReport(BaseModel):
     limitations: list[str]
 
 
+class EvaluationSampleRequest(BaseModel):
+    target_count: int = Field(default=30, ge=3, le=100)
+    seed: str = Field(default="finsight-minimum-truth-v1", min_length=1, max_length=100)
+
+
+class EvaluationSampleResponse(BaseModel):
+    sample_id: str = Field(pattern=r"^eval:[0-9a-f]{24}$")
+    created_at: datetime
+    selection_version: Literal["stratified_blind_v1"] = "stratified_blind_v1"
+    status: Literal["available", "partial", "completed"]
+    target_count: int = Field(ge=3, le=100)
+    reviewed_count: int = Field(ge=0)
+    items: list[EvaluationRecord]
+    limitations: list[str]
+
+
 class RetrievalStatus(BaseModel):
     status: Literal["available", "stale", "missing", "error"]
     n_documents: int = 0
@@ -685,6 +712,7 @@ class AgentCoverage(BaseModel):
 
 
 class AgentConversationContext(BaseModel):
+    research_run_id: str | None = Field(default=None, pattern=r"^research_run:[0-9a-f]{32}$")
     active_company_name: str | None = None
     active_stock_code: str | None = Field(default=None, pattern=r"^\d{6}$")
     active_event_id: str | None = None
@@ -708,6 +736,7 @@ class AgentAskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=5, ge=1, le=10)
     conversation_id: str | None = Field(default=None, pattern=r"^conv:[0-9a-f]{32}$")
+    research_run_id: str | None = Field(default=None, pattern=r"^research_run:[0-9a-f]{32}$")
 
 
 class AgentResponse(BaseModel):
@@ -724,6 +753,7 @@ class AgentResponse(BaseModel):
     errors: list[str]
     created_at: datetime
     conversation_id: str | None = Field(default=None, pattern=r"^conv:[0-9a-f]{32}$")
+    research_run_id: str | None = Field(default=None, pattern=r"^research_run:[0-9a-f]{32}$")
     parent_session_id: str | None = None
     resolved_question: str | None = None
     query_rewrite: AgentQueryRewrite | None = None
@@ -821,6 +851,134 @@ class ResearchBoardResponse(BaseModel):
     coverage: dict[str, Any]
     limitations: list[str]
     trace_id: str
+
+
+class ResearchRunRequest(ResearchBoardRequest):
+    stock_code: str = Field(default="", pattern=r"^(?:\d{6})?$")
+    company_name: str | None = Field(default=None, max_length=100)
+    collect_limit: int = Field(default=100, ge=1, le=100)
+    playbook: Literal["auto", "company_event_review", "period_comparison", "policy_tracking"] = "auto"
+    policy_topic: str | None = Field(default=None, max_length=100)
+    period_before: datetime | None = None
+    period_after: datetime | None = None
+
+    @field_validator("company_name")
+    @classmethod
+    def normalize_company_name(cls, value):
+        if value is None:
+            return None
+        return value.strip() or None
+
+    @field_validator("policy_topic")
+    @classmethod
+    def normalize_policy_topic(cls, value):
+        if value is None:
+            return None
+        return " ".join(value.split()) or None
+
+
+class ResearchRunStep(BaseModel):
+    name: Literal["collection", "analysis", "index", "research"]
+    status: Literal["available", "partial", "error"]
+    started_at: datetime
+    finished_at: datetime
+    summary: str
+    error: str | None = None
+
+
+class PolicyResearchResponse(BaseModel):
+    topic: str
+    status: Literal["available", "partial", "missing"]
+    published_after: datetime | None = None
+    published_before: datetime | None = None
+    evidence: list[EvidenceItem]
+    unknowns: list[AtomicClaim]
+    coverage: dict[str, Any]
+    manifest_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    limitations: list[str]
+
+
+class ResearchRunResponse(BaseModel):
+    run_id: str = Field(pattern=r"^research_run:[0-9a-f]{32}$")
+    request: ResearchRunRequest
+    status: Literal["queued", "running", "available", "partial", "error", "interrupted"]
+    current_stage: Literal["queued", "collection", "analysis", "index", "research", "finished"]
+    steps: list[ResearchRunStep] = Field(default_factory=list)
+    board_id: str | None = Field(default=None, pattern=r"^board:[0-9a-f]{32}$")
+    board: ResearchBoardResponse | None = None
+    playbook: Literal["company_event_review", "period_comparison", "policy_tracking"] = "company_event_review"
+    planning_method: Literal["explicit", "rules", "qwen3_base"] = "explicit"
+    planning_reason: str | None = None
+    comparison: ResearchSnapshotDiffResponse | None = None
+    comparison_board: ResearchBoardResponse | None = None
+    policy_result: PolicyResearchResponse | None = None
+    errors: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class ResearchArtifactSummary(BaseModel):
+    artifact_id: str = Field(pattern=r"^artifact:[0-9a-f]{24}$")
+    run_id: str = Field(pattern=r"^research_run:[0-9a-f]{32}$")
+    title: str
+    created_at: datetime
+    manifest_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    annotation_count: int = Field(default=0, ge=0)
+
+
+class ResearchAnnotation(BaseModel):
+    annotation_id: str = Field(pattern=r"^note:[0-9a-f]{24}$")
+    artifact_id: str = Field(pattern=r"^artifact:[0-9a-f]{24}$")
+    author: str = Field(min_length=1, max_length=100)
+    text: str = Field(min_length=1, max_length=3000)
+    created_at: datetime
+
+
+class ResearchAnnotationRequest(BaseModel):
+    author: str = Field(min_length=1, max_length=100)
+    text: str = Field(min_length=1, max_length=3000)
+
+    @field_validator("author", "text")
+    @classmethod
+    def annotation_text_not_blank(cls, value):
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("批注作者和内容不能为空")
+        return normalized
+
+
+class ResearchArtifactRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+
+
+class ResearchArtifactResponse(BaseModel):
+    artifact: ResearchArtifactSummary
+    run: ResearchRunResponse
+    annotations: list[ResearchAnnotation]
+    limitations: list[str]
+
+
+class ResearchProjectSummary(BaseModel):
+    project_id: str = Field(pattern=r"^research_run:[0-9a-f]{32}$")
+    stock_code: str
+    company_name: str
+    question: str
+    status: Literal["queued", "running", "available", "partial", "error", "interrupted"]
+    board_id: str | None = None
+    material_count: int = Field(default=0, ge=0)
+    created_at: datetime
+    updated_at: datetime
+    artifact_count: int = Field(default=0, ge=0)
+
+
+class ResearchProjectResponse(BaseModel):
+    project: ResearchRunResponse
+    boards: list[ResearchBoardSummary]
+    artifacts: list[ResearchArtifactSummary]
+    conversation_ids: list[str]
+    limitations: list[str]
 
 
 class TopicDefinition(BaseModel):

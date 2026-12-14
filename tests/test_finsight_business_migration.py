@@ -7,12 +7,16 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.finsight.agent_store import SCHEMA as AGENT_SCHEMA
+from app.finsight.artifact_store import SCHEMA as ARTIFACT_SCHEMA
 from app.finsight.briefing_store import SCHEMA as BRIEFING_SCHEMA
+from app.finsight.company_store import SCHEMA as COMPANY_SCHEMA
 from app.finsight.event_store import SCHEMA as EVENT_SCHEMA
 from app.finsight.models import CollectionRun, SchedulerRunResult
 from app.finsight.pgvector_store import PgVectorNewsStore
 from app.finsight.postgres_business import TABLE_SPECS
 from app.finsight.postgres_migration import PostgresBusinessMigration
+from app.finsight.research_board_store import SCHEMA as RESEARCH_BOARD_SCHEMA
+from app.finsight.research_run_store import SCHEMA as RESEARCH_RUN_SCHEMA
 from app.finsight.rss import parse_feed
 from app.finsight.scheduler_store import SCHEMA as SCHEDULER_SCHEMA, SchedulerRepository
 from app.finsight.sources import SOURCES
@@ -21,7 +25,10 @@ from app.finsight.topic_store import SCHEMA as TOPIC_SCHEMA
 
 
 NOW = datetime(2026, 11, 27, 2, 0, tzinfo=timezone.utc)
-SCHEMAS = (CORE_SCHEMA, EVENT_SCHEMA, TOPIC_SCHEMA, BRIEFING_SCHEMA, AGENT_SCHEMA, SCHEDULER_SCHEMA)
+SCHEMAS = (
+    CORE_SCHEMA, EVENT_SCHEMA, TOPIC_SCHEMA, BRIEFING_SCHEMA, AGENT_SCHEMA,
+    SCHEDULER_SCHEMA, COMPANY_SCHEMA, RESEARCH_BOARD_SCHEMA, RESEARCH_RUN_SCHEMA, ARTIFACT_SCHEMA,
+)
 
 
 def create_source(path):
@@ -184,7 +191,7 @@ def test_migration_is_repeatable_and_preserves_values_as_parameters(tmp_path):
     first = migration.migrate()
     second = migration.migrate()
     assert first == second
-    assert first["table_count"] == 18
+    assert first["table_count"] == 24
     assert first["migrated_row_count"] == 5
     assert first["runtime_backend"] == "sqlite"
     assert first["tables"]["news"]["verification"] == "exact_ordered_rows"
@@ -245,7 +252,7 @@ def test_postgres_runtime_scheduler_state_is_excluded_from_sqlite_migration(tmp_
         skip_tables={"scheduler_state"},
     )
     result = migration.migrate()
-    assert result["table_count"] == 17
+    assert result["table_count"] == 23
     assert result["migrated_row_count"] == 4
     assert result["skipped_tables"] == ["scheduler_state"]
     assert result["runtime_backend"] == "mixed"
@@ -294,7 +301,7 @@ def test_postgres_runtime_briefings_are_excluded_with_scheduler_state(tmp_path):
         skip_tables={"scheduler_state", "briefings"},
     )
     result = migration.migrate()
-    assert result["table_count"] == 16
+    assert result["table_count"] == 22
     assert result["migrated_row_count"] == 4
     assert result["skipped_tables"] == ["briefings", "scheduler_state"]
     assert connection.rows["briefings"][("briefing:postgres-new",)] == sentinel
@@ -348,7 +355,7 @@ def test_all_postgres_runtime_tables_are_excluded_together(tmp_path):
         skip_tables={"scheduler_state", "briefings", "agent_sessions", "agent_tool_logs", "agent_conversations"},
     )
     result = migration.migrate()
-    assert result["table_count"] == 13
+    assert result["table_count"] == 19
     assert result["migrated_row_count"] == 2
     assert result["skipped_tables"] == [
         "agent_conversations", "agent_sessions", "agent_tool_logs", "briefings", "scheduler_state",
@@ -405,7 +412,7 @@ def test_topic_runtime_tables_are_excluded_with_other_backends(tmp_path):
         },
     )
     result = migration.migrate()
-    assert result["table_count"] == 10
+    assert result["table_count"] == 16
     assert result["migrated_row_count"] == 2
     assert result["skipped_tables"] == [
         "agent_conversations", "agent_sessions", "agent_tool_logs", "briefings",

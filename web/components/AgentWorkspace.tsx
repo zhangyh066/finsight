@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import type { AgentEvidence, AgentResponse } from "../lib/api";
 import { formatDate } from "../lib/format";
 import { StatusBadge } from "./StatusBadge";
@@ -162,16 +163,22 @@ function AgentAnswer({ response, onAsk }: {
   );
 }
 
-export function AgentWorkspace({ initialQuestion, initialConversationId }: {
+export function AgentWorkspace({ initialQuestion, initialConversationId, initialRunId }: {
   initialQuestion?: string;
   initialConversationId?: string;
+  initialRunId?: string;
 }) {
   const [question, setQuestion] = useState(initialQuestion?.trim() || samples[1]);
   const [turns, setTurns] = useState<AgentResponse[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(initialConversationId ?? null);
+  const [researchRunId, setResearchRunId] = useState<string | null>(initialRunId ?? null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(Boolean(initialConversationId));
+
+  useEffect(() => {
+    if (initialRunId) setResearchRunId(initialRunId);
+  }, [initialRunId]);
 
   useEffect(() => {
     if (!initialConversationId) return;
@@ -179,7 +186,10 @@ export function AgentWorkspace({ initialQuestion, initialConversationId }: {
       .then(async (result) => {
         const payload = await result.json();
         if (!result.ok) throw new Error(payload.error || `读取失败（${result.status}）`);
-        setTurns(payload as AgentResponse[]);
+        const history = payload as AgentResponse[];
+        setTurns(history);
+        const linkedRunId = history.at(-1)?.research_run_id;
+        if (linkedRunId) setResearchRunId(linkedRunId);
       })
       .catch((caught) => setError(caught instanceof Error ? caught.message : "对话历史读取失败"))
       .finally(() => setHistoryLoading(false));
@@ -196,15 +206,17 @@ export function AgentWorkspace({ initialQuestion, initialConversationId }: {
       const result = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: value, top_k: 3, conversation_id: conversationId }),
+        body: JSON.stringify({ question: value, top_k: 3, conversation_id: conversationId, research_run_id: researchRunId }),
       });
       const payload = await result.json();
       if (!result.ok) throw new Error(payload.error || `请求失败（${result.status}）`);
       const response = payload as AgentResponse;
       setTurns((current) => [...current, response]);
       setConversationId(response.conversation_id);
+      if (response.research_run_id) setResearchRunId(response.research_run_id);
       if (response.conversation_id) {
-        window.history.replaceState(null, "", `/agent?conversation=${response.conversation_id}`);
+        const project = response.research_run_id ? `&run_id=${encodeURIComponent(response.research_run_id)}` : "";
+        window.history.replaceState(null, "", `/agent?conversation=${response.conversation_id}${project}`);
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "请求失败，请稍后重试。");
@@ -216,6 +228,7 @@ export function AgentWorkspace({ initialQuestion, initialConversationId }: {
   function newConversation() {
     setTurns([]);
     setConversationId(null);
+    setResearchRunId(null);
     setQuestion("");
     setError("");
     window.history.replaceState(null, "", "/agent");
@@ -230,7 +243,10 @@ export function AgentWorkspace({ initialQuestion, initialConversationId }: {
           <strong>连续研究对话</strong>
           <span>{latestContext?.active_company_name ? `当前主体：${latestContext.active_company_name}` : "尚未锁定研究主体"}</span>
         </div>
-        <button className="button button-secondary" type="button" onClick={newConversation} disabled={loading}>新建对话</button>
+        <div className="news-actions">
+          {researchRunId && <Link className="button button-secondary" href={`/research?run_id=${encodeURIComponent(researchRunId)}`}>返回研究项目</Link>}
+          <button className="button button-secondary" type="button" onClick={newConversation} disabled={loading}>新建对话</button>
+        </div>
       </div>
       <form className="agent-form" onSubmit={(event) => { event.preventDefault(); void ask(question); }}>
         <label className="field-label" htmlFor="agent-question">研究问题或追问</label>

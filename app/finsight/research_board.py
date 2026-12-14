@@ -51,7 +51,10 @@ class FinSightResearchBoardService:
         direct = [item for item in direct if item.news.content]
         direct.sort(key=self._published_key, reverse=True)
         candidate_count = len(direct)
-        relevance = {item.news_id: assess_company_relevance(company, item.news) for item in direct}
+        relevance = {
+            item.news_id: assess_company_relevance(company, item.news, item.match_type)
+            for item in direct
+        }
         relevant = [
             item for item in direct
             if request.include_low_relevance or relevance[item.news_id].level == "headline"

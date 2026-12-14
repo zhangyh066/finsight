@@ -31,6 +31,10 @@ export interface NewsItem {
   processing_status: string;
   content_hash: string | null;
   duplicate_of: string | null;
+  document_type?: string;
+  document_id?: string | null;
+  document_url?: string | null;
+  reporting_period?: string | null;
   limitations: string[];
 }
 
@@ -216,6 +220,7 @@ export interface AgentToolTrace {
 }
 
 export interface AgentConversationContext {
+  research_run_id?: string | null;
   active_company_name: string | null;
   active_stock_code: string | null;
   active_event_id: string | null;
@@ -259,6 +264,7 @@ export interface AgentResponse {
   errors: string[];
   created_at: string;
   conversation_id: string | null;
+  research_run_id?: string | null;
   parent_session_id: string | null;
   resolved_question: string | null;
   query_rewrite: AgentQueryRewrite | null;
@@ -459,6 +465,89 @@ export interface ResearchBoard {
   trace_id: string;
 }
 
+export interface ResearchRunStep {
+  name: "collection" | "analysis" | "index" | "research";
+  status: "available" | "partial" | "error";
+  started_at: string;
+  finished_at: string;
+  summary: string;
+  error: string | null;
+}
+
+export interface ResearchRun {
+  run_id: string;
+  request: {
+    stock_code: string;
+    company_name?: string | null;
+    question: string;
+    playbook?: "auto" | "company_event_review" | "period_comparison" | "policy_tracking";
+    policy_topic?: string | null;
+    period_before?: string | null;
+    period_after?: string | null;
+  };
+  status: "queued" | "running" | "available" | "partial" | "error" | "interrupted";
+  current_stage: "queued" | "collection" | "analysis" | "index" | "research" | "finished";
+  steps: ResearchRunStep[];
+  board_id: string | null;
+  board: ResearchBoard | null;
+  playbook?: "company_event_review" | "period_comparison" | "policy_tracking";
+  planning_method?: "explicit" | "rules" | "qwen3_base";
+  planning_reason?: string | null;
+  comparison?: ResearchSnapshotDiff | null;
+  comparison_board?: ResearchBoard | null;
+  policy_result?: PolicyResearchResult | null;
+  errors: string[];
+  limitations: string[];
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ResearchArtifactSummary {
+  artifact_id: string;
+  run_id: string;
+  title: string;
+  created_at: string;
+  manifest_hash: string;
+  annotation_count: number;
+}
+
+export interface ResearchAnnotation {
+  annotation_id: string;
+  artifact_id: string;
+  author: string;
+  text: string;
+  created_at: string;
+}
+
+export interface ResearchArtifact {
+  artifact: ResearchArtifactSummary;
+  run: ResearchRun;
+  annotations: ResearchAnnotation[];
+  limitations: string[];
+}
+
+export interface ResearchProjectSummary {
+  project_id: string;
+  stock_code: string;
+  company_name: string;
+  question: string;
+  status: "queued" | "running" | "available" | "partial" | "error" | "interrupted";
+  board_id: string | null;
+  material_count: number;
+  created_at: string;
+  updated_at: string;
+  artifact_count: number;
+}
+
+export interface ResearchProject {
+  project: ResearchRun;
+  boards: ResearchBoardSummary[];
+  artifacts: ResearchArtifactSummary[];
+  conversation_ids: string[];
+  limitations: string[];
+}
+
 export interface ResearchBoardSummary {
   board_id: string;
   company_id: string;
@@ -494,6 +583,27 @@ export interface ResearchSnapshotDiff {
   unchanged_claim_count: number;
   unchanged_unknown_count: number;
   changes_detected: boolean;
+  limitations: string[];
+}
+
+export interface PolicyResearchResult {
+  topic: string;
+  status: DataStatus;
+  published_after: string | null;
+  published_before: string | null;
+  evidence: ResearchEvidence[];
+  unknowns: AtomicClaim[];
+  coverage: {
+    material_count: number;
+    metadata_only_count: number;
+    excluded_media_count: number;
+    publisher_counts: Record<string, number>;
+    source_type_counts: Record<string, number>;
+    earliest_published_at: string | null;
+    latest_published_at: string | null;
+    official_candidate_count: number;
+  };
+  manifest_hash: string;
   limitations: string[];
 }
 
@@ -617,7 +727,7 @@ export interface EvaluationRecord {
   content_hash: string;
   published_at: string | null;
   original_url: string;
-  model_outputs: Record<"emotion" | "newscat" | "entity", EvaluationModelOutput>;
+  model_outputs: Partial<Record<"emotion" | "newscat" | "entity", EvaluationModelOutput>>;
   human_labels: EvaluationHumanLabels;
   review: {
     status: "unlabeled" | "needs_review" | "reviewed" | "adjudicated" | "stale";
@@ -670,6 +780,17 @@ export interface EvaluationReport {
     evaluated_by_task: { emotion: number; newscat: number; entity: number };
   };
   evaluation_status: "unlabeled" | "partial" | "available";
+  limitations: string[];
+}
+
+export interface EvaluationSample {
+  sample_id: string;
+  created_at: string;
+  selection_version: "stratified_blind_v1";
+  status: "available" | "partial" | "completed";
+  target_count: number;
+  reviewed_count: number;
+  items: EvaluationRecord[];
   limitations: string[];
 }
 

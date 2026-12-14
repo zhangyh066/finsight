@@ -112,6 +112,6 @@ curl --get "http://127.0.0.1:8100/api/finsight/retrieval/search" \
 ## 部署限制
 
 - `postgres + trust` 仅适用于回环地址，禁止公网暴露。
-- 调度状态、简报、Agent 会话日志与主题已真实切换 PostgreSQL，其余业务 Repository 仍使用 SQLite；其他 10 张表通过显式迁移同步，旧 `platform.db` 尚未迁移，没有双写或持续同步。
+- 调度状态、简报、Agent 会话日志与主题已真实切换 PostgreSQL，其余业务 Repository 仍使用 SQLite；当前 24 张业务表均已登记，其他 16 张表通过显式迁移同步，旧 `platform.db` 尚未迁移，没有双写或持续同步。
 - 社区非官方 pgvector 构建只在本机使用，生产前需另行审查来源、许可和升级策略。
 - 当前环境没有 Docker/docker-compose，未编写或宣称通过容器部署验收；系统服务、备份恢复和正式部署方案仍未提供。

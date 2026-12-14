@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.finsight.persistence import SQLiteConnection
-from app.finsight.models import EvaluationRecord
+from app.finsight.models import EvaluationRecord, EvaluationSampleResponse
 
 
 SCHEMA = """
@@ -20,6 +20,13 @@ CREATE TABLE IF NOT EXISTS evaluation_reviews (
     record_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_evaluation_reviews_news ON evaluation_reviews(news_id,reviewed_at,review_id);
+CREATE TABLE IF NOT EXISTS evaluation_samples (
+    sample_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    selection_version TEXT NOT NULL,
+    sample_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evaluation_samples_created ON evaluation_samples(created_at);
 CREATE TABLE IF NOT EXISTS evaluation_current (
     news_id TEXT PRIMARY KEY,
     review_id TEXT NOT NULL REFERENCES evaluation_reviews(review_id) ON DELETE CASCADE,
@@ -77,3 +84,22 @@ class EvaluationRepository(SQLiteConnection):
                 (news_id,),
             ).fetchall()
         return [EvaluationRecord.model_validate_json(row["record_json"]) for row in rows]
+
+    def save_sample(self, sample: EvaluationSampleResponse) -> EvaluationSampleResponse:
+        with self._lock, self._connection() as connection:
+            connection.execute(
+                "INSERT INTO evaluation_samples (sample_id,created_at,selection_version,sample_json) "
+                "VALUES (?,?,?,?) ON CONFLICT(sample_id) DO UPDATE SET sample_json=excluded.sample_json",
+                (
+                    sample.sample_id, sample.created_at.isoformat(),
+                    sample.selection_version, sample.model_dump_json(),
+                ),
+            )
+        return sample
+
+    def get_sample(self, sample_id: str) -> EvaluationSampleResponse | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT sample_json FROM evaluation_samples WHERE sample_id=?", (sample_id,)
+            ).fetchone()
+        return EvaluationSampleResponse.model_validate_json(row["sample_json"]) if row else None

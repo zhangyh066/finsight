@@ -15,6 +15,10 @@ const unknownLabels: Record<string, string> = {
   recent_financial_metrics: "缺少近期可比财务数据",
   regulatory_and_judicial_coverage: "缺少监管与司法材料",
   industry_context: "缺少独立行业材料",
+  official_policy_materials: "缺少官方政策材料",
+  policy_content_coverage: "政策正文覆盖有限",
+  media_interpretation_separated: "媒体转述已分离",
+  policy_impact_unknown: "政策影响与效果未知",
 };
 
 export function unknownLabel(predicate: string): string {

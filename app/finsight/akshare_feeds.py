@@ -251,11 +251,12 @@ class AkShareFeedClient:
 
 
 class AkShareFeedService:
-    def __init__(self, store, client=None):
+    def __init__(self, store, client=None, companies=None):
         self.store = store
         self.client = client or AkShareFeedClient()
+        self.companies = companies
 
-    def collect(self, feed_id: str, limit: int = 100) -> CollectionRun:
+    def collect(self, feed_id: str, limit: int = 100, company=None) -> CollectionRun:
         definition = FEED_BY_ID.get(feed_id)
         if definition is None:
             raise KeyError(feed_id)
@@ -287,8 +288,10 @@ class AkShareFeedService:
         for record in fetched.records:
             try:
                 outcomes[self.store.upsert(record)] += 1
+                if company is not None and self.companies is not None:
+                    self.companies.associate(company, record)
             except Exception as exc:
-                errors.append(f"{record.canonical_url}：保存失败 {type(exc).__name__}")
+                errors.append(f"{record.canonical_url}：保存或企业关联失败 {type(exc).__name__}")
         accepted = sum(outcomes.values())
         limitations = list(run.limitations)
         if fetched.fetched_count == 0:

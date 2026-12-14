@@ -127,7 +127,7 @@ class FinSightAgent:
                 aliases[company.display_name] = [company.display_name, company.stock_code]
         return aliases
 
-    def _conversation_context(self, plan, resolved_question, evidence, previous):
+    def _conversation_context(self, plan, resolved_question, evidence, previous, research_run_id=None):
         matched = plan.get("matched_companies", [])
         company_name = matched[0] if len(matched) == 1 else None
         if not matched and previous is not None:
@@ -140,6 +140,7 @@ class FinSightAgent:
                 None,
             )
         return AgentConversationContext(
+            research_run_id=research_run_id,
             active_company_name=company_name,
             active_stock_code=stock_code,
             active_event_id=plan.get("event_id") or (
@@ -220,6 +221,9 @@ class FinSightAgent:
         session_id = uuid4().hex
         conversation_id = request.conversation_id or f"conv:{uuid4().hex}"
         previous_context = self.repository.context(conversation_id)
+        research_run_id = request.research_run_id or (
+            previous_context.research_run_id if previous_context is not None else None
+        )
         history = self.repository.history(conversation_id, limit=8)
         parent_session_id = history[-1].session_id if history else None
         aliases = self.entity_aliases()
@@ -237,6 +241,7 @@ class FinSightAgent:
         )
         response_fields = {
             "conversation_id": conversation_id,
+            "research_run_id": research_run_id,
             "parent_session_id": parent_session_id,
             "resolved_question": rewrite.query,
             "query_rewrite": rewrite,
@@ -358,7 +363,7 @@ class FinSightAgent:
                     errors=[],
                     created_at=created_at,
                     conversation_context=self._conversation_context(
-                        plan, rewrite.query, [], previous_context
+                        plan, rewrite.query, [], previous_context, research_run_id
                     ),
                     **response_fields,
                 ))
@@ -525,7 +530,7 @@ class FinSightAgent:
             errors=errors,
             created_at=created_at,
             conversation_context=self._conversation_context(
-                plan, rewrite.query, evidence, previous_context
+                plan, rewrite.query, evidence, previous_context, research_run_id
             ),
             **response_fields,
         )
